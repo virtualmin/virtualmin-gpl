@@ -541,7 +541,6 @@ if ($d->{'alias'} && !$d->{'aliasmail'}) {
 # Clone all users
 my $ucount = 0;
 my $hb = "$d->{'home'}/$config{'homes_dir'}";
-my $mail_under_home = $d->{'mail'} && &mail_under_home();
 foreach my $u (&list_domain_users($oldd, 1, 0, 0, 0)) {
 	my $newu = { %$u };
 	if (!$d->{'mail'}) {
@@ -613,18 +612,6 @@ foreach my $u (&list_domain_users($oldd, 1, 0, 0, 0)) {
 	# Create the user
 	&create_user($newu, $d);
 	&create_mail_file($newu, $d) if ($d->{'mail'});
-
-	# Clone mail files under /var/mail , if needed
-	if ($mail_under_home) {
-		my $oldmf = &user_mail_file($u);
-		my $newmf = &user_mail_file($newu);
-		my @st = stat($newmf);
-		if (@st && -r $oldmf) {
-			&copy_source_dest($oldmf, $newmf);
-			&set_ownership_permissions(
-				$st[5], $st[5], $st[2]&0777, $newmf);
-			}
-		}
 
 	# Copy user cron jobs
 	&copy_unix_cron_jobs($newu->{'user'}, $u->{'user'});

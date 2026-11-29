@@ -13200,6 +13200,9 @@ else {
 		];
 	}
 
+my (undef, undef, undef, $clone_maildir) =
+	$config{'mail'} ? &get_mail_style() : ();
+my $clone_user_home = "$test_clone_domain_home/$config{'homes_dir'}/$test_user";
 $clone_tests = [
 	# Create a parent domain to be cloned
 	{ 'command' => 'create-domain.pl',
@@ -13342,6 +13345,11 @@ $clone_tests = [
 	},
 
 	# Check mailboxes
+	$clone_maildir ? (
+		{ 'command' => 'test -w '.
+			       quotemeta("$clone_user_home/$clone_maildir/new"),
+		  'user' => $test_full_clone_user },
+		) : ( ),
 	{ 'command' => 'list-users.pl',
 	  'args' => [ [ 'domain' => $test_clone_domain ],
 		      [ 'user' => $test_user ],
