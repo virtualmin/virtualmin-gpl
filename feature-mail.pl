@@ -526,7 +526,7 @@ return 1;
 }
 
 # clone_mail(&domain, &old-domain)
-# Copy all mail aliases and mailboxes from the old domain to the new one
+# Copy the domain's users and, when mail is enabled, its mailboxes and aliases.
 sub clone_mail
 {
 my ($d, $oldd) = @_;
@@ -541,9 +541,14 @@ if ($d->{'alias'} && !$d->{'aliasmail'}) {
 # Clone all users
 my $ucount = 0;
 my $hb = "$d->{'home'}/$config{'homes_dir'}";
-my $mail_under_home = &mail_under_home();
+my $mail_under_home = $d->{'mail'} && &mail_under_home();
 foreach my $u (&list_domain_users($oldd, 1, 0, 0, 0)) {
 	my $newu = { %$u };
+	if (!$d->{'mail'}) {
+		delete $newu->{'email'};
+		delete $newu->{'extraemail'};
+		delete $newu->{'to'};
+		}
 	my $as = &guess_append_style($u->{'user'}, $oldd);
 	my $ushort = &remove_userdom($u->{'user'}, $oldd);
 	$newu->{'user'} = &userdom_name($ushort, $d, $as);
@@ -607,7 +612,7 @@ foreach my $u (&list_domain_users($oldd, 1, 0, 0, 0)) {
 
 	# Create the user
 	&create_user($newu, $d);
-	&create_mail_file($newu, $d);
+	&create_mail_file($newu, $d) if ($d->{'mail'});
 
 	# Clone mail files under /var/mail , if needed
 	if ($mail_under_home) {
@@ -628,28 +633,30 @@ foreach my $u (&list_domain_users($oldd, 1, 0, 0, 0)) {
 	}
 &$second_print(&text('clone_maildone', $ucount));
 
-# Clone all aliases
-&$first_print($text{'clone_mail1'});
-my %already = map { $_->{'from'}, $_ } &list_domain_aliases($d, 0);
-my $acount = 0;
-foreach my $a (&list_domain_aliases($oldd, 1)) {
-	my ($mailbox, $dom) = split(/\@/, $a->{'from'});
-	my @to;
-	foreach my $t (@{$a->{'to'}}) {
-		push(@to, &fix_cloned_alias($t, $a->{'from'}, $oldd, $d));
+# Copy email aliases only when mail is enabled.
+if ($d->{'mail'}) {
+	&$first_print($text{'clone_mail1'});
+	my %already = map { $_->{'from'}, $_ } &list_domain_aliases($d, 0);
+	my $acount = 0;
+	foreach my $a (&list_domain_aliases($oldd, 1)) {
+		my ($mailbox, $dom) = split(/\@/, $a->{'from'});
+		my @to;
+		foreach my $t (@{$a->{'to'}}) {
+			push(@to, &fix_cloned_alias($t, $a->{'from'}, $oldd, $d));
+			}
+		my $newa = { 'from' => $mailbox."\@".$d->{'dom'},
+				'cmt' => $a->{'cmt'},
+				'to' => \@to };
+		if (!$already{$newa->{'from'}}) {
+			&create_virtuser($newa);
+			$acount++;
+			}
 		}
-	my $newa = { 'from' => $mailbox."\@".$d->{'dom'},
-			'cmt' => $a->{'cmt'},
-			'to' => \@to };
-	if (!$already{$newa->{'from'}}) {
-		&create_virtuser($newa);
-		$acount++;
-		}
+	&break_autoreply_alias_links($d);
+	&create_autoreply_alias_links($d);
+	&sync_alias_virtuals($d);
+	&$second_print(&text('clone_maildone', $acount));
 	}
-&break_autoreply_alias_links($d);
-&create_autoreply_alias_links($d);
-&sync_alias_virtuals($d);
-&$second_print(&text('clone_maildone', $acount));
 
 &release_lock_cron($d);
 &release_lock_mail($d);
@@ -3183,7 +3190,18 @@ while(<UFILE>) {
 		# subvolume before quota setup runs as part of user creation.
 		my $btrfs_restore_err =
 			&convert_btrfs_restored_user_home($uinfo, $d);
-		&error($btrfs_restore_err) if ($btrfs_restore_err);
+		if ($btrfs_restore_err) {
+			# Report the failure and restore the remaining logins.
+			push(@errs, &html_escape($uinfo->{'user'}).": ".
+				    $btrfs_restore_err);
+			next;
+			}
+
+		# A mail-only backup has no home data. Create a missing home
+		# before Usermin settings are written into it. The old logins
+		# are already deleted, so restore this one even if that fails.
+		my ($home_err) = &make_mailbox_home_dir($d, $uinfo, 0700);
+		push(@errs, $home_err) if ($home_err);
 
 		# Create the user, which will also add any configured DB account
 		&create_user($uinfo, $d);
