@@ -403,7 +403,7 @@ if ($features{'mysql'} && $mods{'mysql'}) {
 		    'user' => &mysql_user($d),
 		    'pass' => &mysql_pass($d),
 		    'buser' => $d->{'user'},
-		    'bpath' => "/" );
+		    'bpath' => &resolve_links($d->{'home'}) );
 	&save_module_acl_logged(\%acl, $wuser->{'name'}, $mymod)
 		if (!$hasmods{$mymod});
 	}
@@ -427,7 +427,9 @@ if ($features{'postgres'} && $mods{'postgres'}) {
 		    'pass' => &postgres_pass($d, 1),
 		    'sameunix' => 1,
 		    'backup' => 0,
-		    'restore' => 0 );
+		    'restore' => 0,
+		    'buser' => $d->{'user'},
+		    'bpath' => &resolve_links($d->{'home'}) );
 	&save_module_acl_logged(\%acl, $wuser->{'name'}, "postgresql")
 		if (!$hasmods{'postgresql'});
 	}
@@ -814,14 +816,17 @@ if ($mods{'logviewer'} && !$noextra && $d->{'webmin'}) {
 				if ($elog && !$done{$elog}++);
 			}
 		# Add PHP log
-		my $phplog = &get_domain_php_error_log($d);
-		if ($phplog && !$done{$phplog}++) {
+		my $phplog = &get_domain_php_error_log($sd);
+		if ($phplog && !$done{$phplog}++ &&
+		    &is_under_directory($d->{'home'}, $phplog) &&
+		    $phplog !~ /[\s|]/) {
 			push(@extras, $phplog." ".&text('webmin_plog',
 							$sd->{'dom'}));
 			}
 		}
 	if (@extras) {
 		my %acl = ( 'extras' => join("\t", @extras),
+			    'run_as_user' => $d->{'user'},
 			    'any' => 0,
 			    'noconfig' => 1,
 			    'noedit' => 1,

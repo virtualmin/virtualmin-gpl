@@ -17,7 +17,7 @@ return "RoundCube Webmail is a browser-based multilingual IMAP client with an ap
 # script_roundcube_versions()
 sub script_roundcube_versions
 {
-return ( "1.7.5", "1.6.20" );
+return ( "1.7.7", "1.6.22" );
 }
 
 sub script_roundcube_version_desc
@@ -71,7 +71,7 @@ return ([ 'memory_limit', '64M', '+' ],
 
 sub script_roundcube_release
 {
-return 8;	# Fix Nginx alias trailing slash
+return 10;	# Replace sample encryption keys on upgrades
 }
 
 sub script_roundcube_php_fullver
@@ -128,7 +128,7 @@ return $r->{'dest'} eq $dest ||
 }
 
 # script_roundcube_params(&domain, version, &upgrade-info)
-# Returns HTML for table rows for options for installing PHP-NUKE
+# Returns HTML rows for RoundCube installation options
 sub script_roundcube_params
 {
 my ($d, $ver, $upgrade) = @_;
@@ -243,6 +243,10 @@ sub script_roundcube_install
 {
 my ($d, $version, $opts, $files, $upgrade) = @_;
 my ($out, $ex);
+my $keychanged = 0;
+
+# Generate a key for fresh installs or replacement of the sample key.
+my $deskey = &substitute_pattern('[A-Za-z0-9]{24}');
 
 # Create and get DB
 if ($opts->{'newdb'} && !$upgrade) {
@@ -253,6 +257,8 @@ my ($dbtype, $dbname) = split(/_/, $opts->{'db'}, 2);
 my $dbuser = $dbtype eq "mysql" ? &mysql_user($d) : &postgres_user($d);
 my $dbpass = $dbtype eq "mysql" ? &mysql_pass($d) : &postgres_pass($d, 1);
 my $dbphptype = $dbtype eq "mysql" ? "mysql" : "psql";
+# Roundcube names its PostgreSQL driver pgsql
+my $dbscheme = $dbtype eq "mysql" ? "mysql" : "pgsql";
 my $dbhost = &get_database_host($dbtype, $d);
 my $dberr = &check_script_db_connection(
 	$d, $dbtype, $dbname, $dbuser, $dbpass);
@@ -275,7 +281,8 @@ if (!$upgrade) {
 		my $lref = &read_file_lines_as_domain_user($d, $dbcfile);
 		foreach my $l (@$lref) {
 			if ($l =~ /^\$rcmail_config\['db_dsnw'\]\s+=/) {
-				$l = "\$rcmail_config['db_dsnw'] = 'mysql://$dbuser:".
+				$l = "\$rcmail_config['db_dsnw'] = ".
+				     "'$dbscheme://$dbuser:".
 				     &php_quotemeta($dbpass, 1).
 				     "\@$dbhost/$dbname';";
 				}
@@ -309,6 +316,9 @@ if (!$upgrade) {
 	&copy_source_dest_as_domain_user($d, $mcfileorig, $mcfile);
 	my $lref = &read_file_lines_as_domain_user($d, $mcfile);
 	foreach my $l (@$lref) {
+		if ($l =~ /^\$(rcmail_config|config)\['des_key'\]\s*=/) {
+			$l = "\$${1}['des_key'] = '$deskey';";
+			}
 		if ($l =~ /^\$(rcmail_config|config)\['enable_caching'\]\s+=/) {
 			$l = "\$${1}['enable_caching'] = FALSE;";
 			}
@@ -334,7 +344,7 @@ if (!$upgrade) {
 			$l = "\$${1}['mail_domain'] = '$d->{'dom'}';";
 			}
 		if ($l =~ /^\$(rcmail_config|config)\['db_dsnw'\]\s+=/) {
-			$l = "\$${1}['db_dsnw'] = 'mysql://$dbuser:".
+			$l = "\$${1}['db_dsnw'] = '$dbscheme://$dbuser:".
 			     &php_quotemeta($dbpass, 1)."\@$dbhost/$dbname';";
 			}
 		if ($l =~ /^\$(rcmail_config|config)\['(\S+)_mbox'\]\s+=/ &&
@@ -345,24 +355,47 @@ if (!$upgrade) {
 	&flush_file_lines_as_domain_user($d, $mcfile);
 
 	# Run SQL setup script
-	&require_mysql();
-	my $sqlfile;
+	my ($ex, $out);
 	if ($dbtype eq "mysql") {
-		$sqlfile = "$opts->{'dir'}/SQL/mysql.initial.sql";
+		&require_mysql();
+		($ex, $out) = &execute_dom_sql_file($d, $dbname,
+			"$opts->{'dir'}/SQL/mysql.initial.sql",
+			$dbuser, $dbpass);
 		}
 	else {
-		$sqlfile = "$opts->{'dir'}/SQL/postgres.initial.sql";
+		# Log in as the web app's PostgreSQL user, as the login check
+		# does, so its tables belong to that user
+		my $mod = &require_dom_postgres($d);
+		my %pgconfig = &foreign_config($mod);
+		&foreign_call($mod, "set_login_pass", $pgconfig{'sameunix'},
+			      $dbuser, $dbpass);
+		($ex, $out) = &foreign_call($mod, "execute_sql_file", $dbname,
+			"$opts->{'dir'}/SQL/postgres.initial.sql");
+		&foreign_call($mod, "set_login_pass", $pgconfig{'sameunix'},
+			      $pgconfig{'login'}, $pgconfig{'pass'});
 		}
-	my ($ex, $out) = &mysql::execute_sql_file($dbname, $sqlfile,
-					       	     $dbuser, $dbpass);
 	$ex && return (-1, "Failed to run database setup script : ".
 			   "<tt>$out</tt>.");
 	}
 else {
-	# Run update script
+	# Stop on updater failure before changing config or recording success.
 	my $php_bin = &get_php_cli_command($opts->{'phpver'}) || &has_command("php");
-	my $upd_cmd = "$php_bin $opts->{'dir'}/bin/update.sh -v $upgrade->{'version'} -y";
-	&run_as_domain_user($d, $upd_cmd);
+	my $upd_cmd = "$php_bin $opts->{'dir'}/bin/update.sh -v $upgrade->{'version'} -y 2>&1";
+	($out, $ex) = &run_as_domain_user($d, $upd_cmd);
+	return (0, "Failed to run RoundCube update script : <pre>".
+		   &html_escape($out)."</pre>") if ($ex);
+
+	# Replace the known sample key while preserving custom keys.
+	my $mcfile = "$opts->{'dir'}/config/config.inc.php";
+	$mcfile = "$opts->{'dir'}/config/main.inc.php" if (!-r $mcfile);
+	my $lref = &read_file_lines_as_domain_user($d, $mcfile);
+	foreach my $l (@$lref) {
+		if ($l =~ /^(\s*\$(?:rcmail_config|config)\s*\[\s*(['"])des_key\2\s*\]\s*=\s*)(['"])rcmail-!24ByteDESkey\*Str\3(\s*;.*)$/) {
+			$l = $1.$3.$deskey.$3.$4;
+			$keychanged = 1;
+			}
+		}
+	&flush_file_lines_as_domain_user($d, $mcfile) if ($keychanged);
 	}
 
 # Add an alias to the public_html sub-dir for version 1.7.0+
@@ -395,17 +428,23 @@ my $url = &script_path_url($d, $opts);
 my $rp = $opts->{'dir'};
 $rp =~ s/^$d->{'home'}\///;
 my $installtype = $upgrade ? 'upgrade' : 'installation';
-return (1, "RoundCube $installtype complete. It can be accessed at <a target=_blank href='$url'>$url</a>.", "Under $rp using $dbphptype database $dbname", $url);
+my $keymsg = $keychanged ? " The encryption key was replaced. Existing users must sign in again." : "";
+return (1, "RoundCube $installtype complete. It can be accessed at <a target=_blank href='$url'>$url</a>.$keymsg", "Under $rp using $dbphptype database $dbname", $url);
 }
 
 # script_roundcube_db_conn_desc()
 # Returns a list of options for config file to update
 sub script_roundcube_db_conn_desc
 {
+my ($d, $opts) = @_;
+# Roundcube names its PostgreSQL driver pgsql, not postgres
+my ($dbtype) = split(/_/, $opts->{'db'}, 2);
+my $dbscheme = $dbtype eq "postgres" ? "pgsql" : "mysql";
 my $conn_desc =
     {
       'replace' => [ '\$(rcmail_config|config)\[[\'"]db_dsnw[\'"]\]\s*=\s*' =>
-                     '\'$$sdbtype://$$sdbuser:$$sdbpass@$$sdbhost/$$sdbname\';' ],
+                     "'$dbscheme://".
+                     '$$sdbuser:$$sdbpass@$$sdbhost/$$sdbname\';' ],
       'func' => 'php_quotemeta',
       'func_params' => 1,
       'multi' => 1,

@@ -251,6 +251,14 @@ if ($rv) {
 return $d;
 }
 
+# get_top_domain(&domain)
+# Returns the top-level server that owns this domain.
+sub get_top_domain
+{
+my ($d) = @_;
+return $d && $d->{'parent'} ? &get_domain($d->{'parent'}) : $d;
+}
+
 # complete_domain(&domain)
 # Fills in any missing fields in a domain object
 sub complete_domain
@@ -1327,7 +1335,8 @@ foreach my $dt (&unique(map { $_->{'type'} } &domain_databases($d))) {
 	eval {
 		local $main::error_must_die = 1;
 		my @dbs = map { $_->{'name'} }
-			      grep { $_->{'type'} eq $dt } @{$user->{'dbs'}};
+			      grep { $_->{'type'} eq $dt }
+			      &filter_user_databases($d, $user->{'dbs'});
 		if (&indexof($dt, &list_database_plugins()) < 0) {
 			# Create in core database
 			my $crfunc = "create_${dt}_database_user";
@@ -1689,7 +1698,8 @@ if ($_[1] && !$_[0]->{'domainowner'}) {
 		eval {
 			local $main::error_must_die = 1;
 			my @dbs = map { $_->{'name'} }
-				 grep { $_->{'type'} eq $dt } @{$_[0]->{'dbs'}};
+				 grep { $_->{'type'} eq $dt }
+				 &filter_user_databases($_[1], $_[0]->{'dbs'});
 			next if (!@dbs);
 			if (&indexof($dt, &list_database_plugins()) < 0) {
 				# Create in core database
@@ -2039,6 +2049,12 @@ if ($config{'generics'} && $echanged) {
 	}
 &sync_alias_virtuals($d);
 NOALIASES:
+
+# If user was renamed, the in-memory cache of quotas mapped by username is
+# no longer valid
+if ($user->{'user'} ne $olduser->{'user'}) {
+	&flush_quota_caches();
+	}
 
 # Save his quotas if changed (unless this is the domain owner)
 if ($d && $user->{'user'} ne $d->{'user'} &&
@@ -2439,7 +2455,8 @@ if ($_[2] && !$_[0]->{'domainowner'} &&
      $_[0]->{'user'} ne $_[1]->{'user'})) {
 	foreach my $dt (&unique(map { $_->{'type'} } &domain_databases($_[2]))) {
 		my @dbs = map { $_->{'name'} }
-				 grep { $_->{'type'} eq $dt } @{$_[0]->{'dbs'}};
+				 grep { $_->{'type'} eq $dt }
+				 &filter_user_databases($_[2], $_[0]->{'dbs'});
 		my @olddbs = map { $_->{'name'} }
 				 grep { $_->{'type'} eq $dt } @{$_[1]->{'dbs'}};
 		my $plugin = &indexof($dt, &list_database_plugins()) >= 0;
@@ -2707,8 +2724,10 @@ if ($d && @{$user->{'dbs'}} && (!$old || !@{$old->{'dbs'}})) {
 		return $text{'user_edbpass'};
 		}
 	# Check for username clash
-	return &check_any_database_user_clash($d, $user->{'user'})
-		if (!$user->{'nocheck'});
+	if (!$user->{'nocheck'}) {
+		my $err = &check_any_database_user_clash($d, $user->{'user'});
+		return $err if ($err);
+		}
 	}
 if ($d && $user->{'home'} &&
     (!$old || $old->{'home'} ne $user->{'home'}) &&
@@ -2717,6 +2736,16 @@ if ($d && $user->{'home'} &&
 	return &text('user_ehomehome', $d->{'home'});
 	}
 return undef;
+}
+
+# filter_user_databases(&domain, &dbs)
+# Returns only those databases in a list that belong to the domain
+sub filter_user_databases
+{
+my ($d, $dbs) = @_;
+return ( ) if (!$dbs || !@$dbs);
+my %domdbs = map { $_->{'type'}."_".$_->{'name'}, 1 } &domain_databases($d);
+return grep { $domdbs{$_->{'type'}."_".$_->{'name'}} } @$dbs;
 }
 
 # set_user_quotas(username, home-quota, [&domain], [deleting])
@@ -2959,7 +2988,7 @@ if ($home) {
 }
 
 # delete_user_home(&user, &domain)
-# Deletes the home directory of a user, if valid
+# Remove the home if eligible. Return an error message if removal fails.
 sub delete_user_home
 {
 my ($user, $d) = @_;
@@ -2968,13 +2997,40 @@ if (-d $user->{'home'} &&
     &safe_delete_dir($d, $user->{'home'})) {
 	# Detach Btrfs qgroups before falling back to ordinary directory removal.
 	my $err = &delete_btrfs_user_home($user, $d);
-	if ($err) {
-		&error($err);
-		}
-	elsif (-d $user->{'home'}) {
-		&system_logged("rm -rf ".quotemeta($user->{'home'}));
+	return $err if ($err);
+	if (-d $user->{'home'} && !&delete_dir_beneath($d, $user->{'home'})) {
+		return &text('user_edeletehome', &html_escape($user->{'home'}));
 		}
 	}
+return undef;
+}
+
+# rename_user_home(&domain, old-home, new-home)
+# Move a mailbox home between directories controlled by its domain owner.
+sub rename_user_home
+{
+my ($d, $old, $new) = @_;
+return 1 if (&is_readonly_mode());
+return &write_as_domain_user($d, sub {
+	return 0 if (!$>);
+	return 1 if (rename($old, $new));
+	return 0 if ($^O ne 'linux' || (!$!{'EACCES'} && !$!{'EPERM'}));
+
+	# Moving a mailbox-owned directory to a different parent can need root.
+	# Linux procfs keeps both paths tied to the open parent directories.
+	my (@parents, @paths);
+	foreach my $path ($old, $new) {
+		my ($dir, $name) = $path =~ m!^(.+)/([^/]+)/?\z!s;
+		return 0 if (!defined($name) || $name eq '.' || $name eq '..');
+		sysopen(my $parent, $dir,
+			Fcntl::O_RDONLY() | Fcntl::O_DIRECTORY()) || return 0;
+		return 0 if (!-o $parent || !-w $parent || !-x $parent);
+		push(@parents, $parent);
+		push(@paths, "/proc/self/fd/".fileno($parent)."/".$name);
+		}
+	local $> = 0;
+	return rename($paths[0], $paths[1]);
+	});
 }
 
 # domain_title(&domain)
@@ -8670,7 +8726,7 @@ if ($dom->{'hashpass'} && !$dom->{'parent'} && !$dom->{'postgres_pass'}) {
 	$dom->{'postgres_pass'} = &random_password();
 	delete($dom->{'postgres_enc_pass'});
 	}
-elsif ($tmpl->{'postgres_nopass'} == 2 && !$dom->{'parent'} &&
+elsif ($tmpl->{'mysql_nopass'} == 2 && !$dom->{'parent'} &&
        !$dom->{'postgres_pass'}) {
 	# Using random password by default
 	$dom->{'postgres_pass'} = &random_password();
@@ -9540,7 +9596,8 @@ foreach my $dd (@alldoms) {
 						     @{$u->{'dbs'}} ];
 				&delete_user($u, $dd);
 				if (!$u->{'nocreatehome'} && !$remote{'dir'}) {
-					&delete_user_home($u, $d);
+					my $err = &delete_user_home($u, $d);
+					&$second_print($err) if ($err);
 					}
 				}
 			&$second_print($text{'setup_done'});
@@ -11691,7 +11748,8 @@ if ($d) {
 				     'name' => $name,
 				     'desc' => $text{'databases_'.$type} });
 			}
-		$user->{'dbs'} = \@dbs;
+		# Skip databases the domain no longer has
+		$user->{'dbs'} = [ &filter_user_databases($d, \@dbs) ];
 		}
 	}
 
@@ -13837,14 +13895,15 @@ return $config{'quota_commands'} ? 1 : 0;
 }
 
 # has_quotacheck()
-# Returns 1 if the home or mail filesystems support quota checking
+# Returns 1 if the home filesystem supports quota checking
 sub has_quotacheck
 {
 return 0 if (&has_quota_commands());
 # Btrfs repairs qgroup accounting with quota rescans, not quotacheck.
 return 0 if (&has_btrfs_quotas());
 &require_useradmin();
-return 1 if (&quota::can_quotacheck($config{'home_quotas'}));
+return 1 if (!defined(&quota::can_quotacheck) ||
+	     &quota::can_quotacheck($config{'home_quotas'}));
 return 0;
 }
 
@@ -14027,11 +14086,11 @@ my $two;
 read(BACKUP, $two, 2);
 close(BACKUP);
 my $rv = $two eq "\037\213" ? 1 :
-	    $two eq "\037\235" ? 2 :
-	    $two eq chr(0x28).chr(0xB5) ? 6 :
-	    $two eq "P*" ? 6 :
-	    $two eq "PK" ? 4 :
-	    $two eq "BZ" ? 3 : 0;
+	 $two eq "\037\235" ? 2 :
+	 $two eq chr(0x28).chr(0xB5) ? 6 :
+	 $two eq "P*" ? 6 :
+	 $two eq "PK" ? 4 :
+	 $two eq "BZ" ? 3 : 0;
 if (!$rv) {
 	# Fall back to 'file' command for tar
 	my $out = &backquote_command("file ".quotemeta($_[0]));
@@ -15647,14 +15706,23 @@ foreach my $k (keys %$d) {
 	}
 }
 
-# move_virtual_server(&domain, &parent)
-# Moves some virtual server so that it is now owned by the new parent domain
+# move_virtual_server(&domain, &target)
+# Moves a server to a new owner or changes where an alias points.
 sub move_virtual_server
 {
-my ($d, $parent) = @_;
+my ($d, $target) = @_;
 # Moving a home across ownership trees requires atomically rebuilding its
 # subvolume and parent-qgroup hierarchy, which is not supported yet.
 &error($text{'move_ebtrfs'}) if (&has_btrfs_quotas());
+&error($text{'move_eparent'}) if ($target->{'id'} == $d->{'id'});
+# An alias can point to a sub-server. Its owner is the top-level server.
+my $parent = $target;
+if ($d->{'alias'} && !$target->{'alias'} && $target->{'parent'}) {
+	$parent = &get_domain($target->{'parent'});
+	}
+&error($text{'move_esub'}) if (!$parent || $parent->{'parent'});
+&error($text{'move_esame'}) if ($d->{'parent'} == $parent->{'id'} &&
+	(!$d->{'alias'} || $d->{'alias'} == $target->{'id'}));
 my $oldd = { %$d };
 my $oldparent;
 if ($d->{'parent'}) {
@@ -15666,12 +15734,11 @@ my (@doms, @olddoms, @remove_feats);
 &set_parent_attributes($d, $parent);
 &change_home_directory($d, &server_home_directory($d, $parent));
 if ($d->{'alias'}) {
-	# Set new alias target to new parent
-	$d->{'alias'} = $parent->{'id'};
+	$d->{'alias'} = $target->{'id'};
 
 	# Clear any alias features that the new domain doesn't have
 	foreach my $f (@alias_features) {
-		if ($d->{$f} && !$parent->{$f}) {
+		if ($d->{$f} && !$target->{$f}) {
 			$d->{$f} = 0;
 			push(@remove_feats, $f);
 			}
@@ -15878,8 +15945,8 @@ if (defined(&supports_resource_limits) && &supports_resource_limits()) {
 	}
 
 # If the domain was an alias, re-copy any mail aliases
-if ($d->{'alias'} && $d->{'mail'} && $parent->{'mail'}) {
-	&sync_alias_virtuals($parent);
+if ($d->{'alias'} && $d->{'mail'} && $target->{'mail'}) {
+	&sync_alias_virtuals($target);
 	}
 
 &run_post_actions();
@@ -16572,6 +16639,7 @@ foreach my $ld (@doms) {
 # Update all features in all domains. Include the mail feature always, as this
 # covers FTP users
 local $doing_dom;	# Has to be local for scoping
+my $rv = undef;
 foreach my $f (&unique(@features, 'mail')) {
 	my $mfunc = "modify_$f";
 	for(my $i=0; $i<@doms; $i++) {
@@ -16613,6 +16681,7 @@ foreach my $f (&unique(@features, 'mail')) {
 			if ($@) {
 				&$second_print(&text('setup_failure',
 					$text{'feature_'.$f}, "$@"));
+				$rv = $text{'rename_efeat'};
 				}
 			}
 		}
@@ -16623,12 +16692,20 @@ foreach $f (&list_feature_plugins(1)) {
 	for(my $i=0; $i<@doms; $i++) {
 		my $p = &domain_has_website($doms[$i]);
 		$doing_dom = $doms[$i];
-		if ($doms[$i]->{$f} && $f ne $p) {
-			&try_plugin_call($f, "feature_modify",
+		local $main::error_must_die = 1;
+		eval {
+			if ($doms[$i]->{$f} && $f ne $p) {
+				&try_plugin_call($f, "feature_modify",
+						 $doms[$i], $olddoms[$i]);
+				}
+			&try_plugin_call($f, "feature_always_modify",
 					 $doms[$i], $olddoms[$i]);
+			};
+		if ($@) {
+			&$second_print(&text('setup_failure',
+				&plugin_call($f, "feature_name"), "$@"));
+			$rv = $text{'rename_efeat'};
 			}
-		&try_plugin_call($f, "feature_always_modify",
-				 $doms[$i], $olddoms[$i]);
 		}
 	}
 
@@ -16696,7 +16773,7 @@ my $merr = &made_changes();
 &clear_links_cache();
 &unlock_domain($d);
 
-return undef;
+return $rv;
 }
 
 # check_virtual_server_config([&lastconfig], [skip_dns_network])
@@ -19148,6 +19225,12 @@ foreach my $t (@template_features) {
 	my $sfunc = "show_template_".$t;
 	next if (!defined(&$sfunc));
 	next if ($t eq 'plugins' && !&has_template_plugins());
+	if ($t eq 'mysql' || $t eq 'postgres') {
+		# MySQL and PostgreSQL settings share the mysql section
+		push(@rv, 'mysql')
+			if ($t eq 'mysql' && &list_template_database_types());
+		next;
+		}
 	my $cfunc = "check_module_".$t;
 	next if (defined(&$cfunc) && !&$cfunc());
 	if ($config{$t} || !$isfeature{$t} ||
@@ -19176,6 +19259,15 @@ foreach my $f (@plugins) {
 		}
 	}
 return @rvdesc;
+}
+
+# list_template_database_types()
+# Returns the database types with template settings to edit. These are the
+# enabled MySQL and PostgreSQL features whose Webmin modules are available.
+sub list_template_database_types
+{
+return grep { my $cfunc = "check_module_".$_;
+	      $config{$_} && &$cfunc() } ( 'mysql', 'postgres' );
 }
 
 # substitute_domain_template(string, &domain, [&extra-hash], [html-escape])
@@ -19549,12 +19641,23 @@ undef(%main::get_domain_cache);
 undef(@main::list_domains_cache);
 undef(%bsize_cache);
 undef(%get_bandwidth_cache);
+undef(@useradmin::list_users_cache);
+undef(@useradmin::list_groups_cache);
+&flush_quota_caches();
+}
+
+# flush_quota_caches()
+# Clear in-memory caches of user filesystem quotas
+sub flush_quota_caches
+{
 undef(%main::soft_home_quota);
 undef(%main::hard_home_quota);
 undef(%main::used_home_quota);
 undef(%main::used_home_fquota);
-undef(@useradmin::list_users_cache);
-undef(@useradmin::list_groups_cache);
+undef(%main::gsoft_home_quota);
+undef(%main::ghard_home_quota);
+undef(%main::gused_home_quota);
+undef(%main::gused_home_fquota);
 }
 
 # list_shared_ips()

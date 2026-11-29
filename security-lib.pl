@@ -651,6 +651,71 @@ if ($err) {
 return wantarray ? @rv : $rv[0];
 }
 
+# in_domain_home(&domain, dir, &code)
+# Run a file operation beneath the owner's home without following links.
+sub in_domain_home
+{
+my ($d, $dir, $code) = @_;
+return 1 if (&is_readonly_mode());
+my $top = &get_top_domain($d) || return 0;
+my $base = $top->{'home'};
+$base =~ s!/+\z!!;
+return 0 if ($base !~ m!^/!);
+$dir =~ s!(?:/\.?)+\z!!;
+my $fh;
+if ($dir eq $base) {
+	# A custom mailbox home can be directly inside the owner's home.
+	opendir($fh, $base) || return 0;
+	}
+else {
+	return 0 if (!defined(&open_beneath));
+	$fh = &open_beneath($base, $dir, Fcntl::O_DIRECTORY()) || return 0;
+	}
+
+# Never look up commands or Perl modules relative to the open directory.
+local $ENV{'PATH'} = join(":", grep { m!^/! } split(/:/, $ENV{'PATH'}));
+local @INC = grep { ref($_) || m!^/! } @INC;
+opendir(my $cwd, ".") || return 0;
+my $ok = eval { chdir($fh) && &$code() };
+my $err = $@;
+chdir($cwd) || &error("Cannot return to the original working directory ($!)");
+closedir($cwd);
+die $err if ($err);
+return $ok;
+}
+
+# delete_dir_beneath(&domain, dir)
+# Remove a tree from its verified parent. In list context, include rm's output.
+sub delete_dir_beneath
+{
+my ($d, $dir) = @_;
+$dir =~ s!/+$!!;
+my ($parent, $name) = $dir =~ m!^(.+)/([^/]+)$!;
+return 0 if (!$parent || $name eq '.' || $name eq '..');
+my $err;
+my $report = wantarray;
+my $ok = &in_domain_home($d, $parent, sub {
+	return &system_logged("rm", "-rf", "--", $name) == 0 if (!$report);
+	my $target = &shell_quote_command_args("./$name");
+	$err = &backquote_logged("rm -rf -- $target 2>&1");
+	return !$?;
+	});
+return $report ? ($ok, $err) : $ok;
+}
+
+# set_mailbox_home_owner(&domain, &user)
+# Give the mailbox user ownership from inside the verified home.
+# Report a failed ownership change and let the restore or clone continue.
+sub set_mailbox_home_owner
+{
+my ($d, $u) = @_;
+return 1 if (&in_domain_home($d, $u->{'home'}, sub {
+	&system_logged("chown", "-hRP", "$u->{'uid'}:$u->{'gid'}", ".") == 0
+	}));
+&$second_print(&text('user_ehomeowner', &html_escape($u->{'home'})));
+return 0;
+}
+
 # copy_source_dest_as_domain_user(&domain, source, dest)
 # Copy a file or directory, with commands run as a domain owner
 sub copy_source_dest_as_domain_user
