@@ -186,17 +186,13 @@ if ($oldd->{'alias'} && !$d->{'alias'}) {
 	&$second_print($text{'setup_done'});
 	}
 
-if (defined(&set_php_wrappers_writable)) {
-	&set_php_wrappers_writable($oldd, 1);
-	}
+&set_php_wrappers_writable($oldd, 1);
 if ($d->{'home'} ne $oldd->{'home'}) {
 	# Move the home directory if changed, and if not already moved as
 	# part of parent
 	if (-d $oldd->{'home'}) {
 		&$first_print($text{'save_dirhome'});
-		if (defined(&set_php_wrappers_writable)) {
-			&set_php_wrappers_writable($d, 1);
-			}
+		&set_php_wrappers_writable($d, 1);
 		my $wasjailed = 0;
 		if (!&check_jailkit_support() && !$oldd->{'parent'} &&
 		    &get_domain_jailkit($oldd)) {
@@ -225,9 +221,7 @@ if ($d->{'home'} ne $oldd->{'home'}) {
 				&$second_print(&text('setup_ejail', $err));
 				}
 			}
-		if (defined(&set_php_wrappers_writable)) {
-			&set_php_wrappers_writable($d, 0);
-			}
+		&set_php_wrappers_writable($d, 0);
 		}
 	}
 if ($d->{'unix'} && !$oldd->{'unix'} ||
@@ -250,9 +244,7 @@ if (!$d->{'subdom'} && $oldd->{'subdom'}) {
 	&copy_source_dest($cgisrc, $cgidst);
 	&unlink_file($cgisrc);
 	}
-if (defined(&set_php_wrappers_writable)) {
-	&set_php_wrappers_writable($d, 0);
-	}
+&set_php_wrappers_writable($d, 0);
 }
 
 # delete_dir(&domain, [preserve-remote])
@@ -273,9 +265,7 @@ if (-d $d->{'home'} && &safe_delete_dir($d, $d->{'home'})) {
 		}
 
 	# Unlock PHP wrappers before removing the home.
-	if (defined(&set_php_wrappers_writable)) {
-		&set_php_wrappers_writable($d, 1, 1, 1);
-		}
+	&set_php_wrappers_writable($d, 1, 1, 1);
 
 	# Walk from the owner's home before removing a sub-server.
 	if ($d->{'parent'}) {
@@ -328,9 +318,7 @@ sub clone_dir
 {
 my ($d, $oldd) = @_;
 &$first_print($text{'clone_dir'});
-if (defined(&set_php_wrappers_writable)) {
-	&set_php_wrappers_writable($d, 1);
-	}
+&set_php_wrappers_writable($d, 1);
 
 # Exclude sub-server directories, logs, SSL certs and .zfs files
 my $xtemp = &transname();
@@ -394,9 +382,7 @@ if (!$d->{'parent'}) {
 	&enable_quotas($oldd);
 	&enable_quotas($d);
 	}
-if (defined(&set_php_wrappers_writable)) {
-	&set_php_wrappers_writable($d, 0);
-	}
+&set_php_wrappers_writable($d, 0);
 if ($err) {
 	&$second_print(&text('clone_edir', &html_escape($err)));
 	return 0;
@@ -786,9 +772,7 @@ if ($osize && $config{'home_quotas'}) {
 
 my $iflag = "$d->{'home'}/.incremental";
 &unlink_file($iflag);
-if (defined(&set_php_wrappers_writable)) {
-	&set_php_wrappers_writable($d, 1, 1);
-	}
+&set_php_wrappers_writable($d, 1, 1);
 
 # Create exclude file, to skip local system-specific files
 my $xtemp = &transname();
@@ -903,9 +887,7 @@ else {
 			}
 		&$second_print($text{'setup_done'});
 		}
-	if (defined(&set_php_wrappers_writable)) {
-		&set_php_wrappers_writable($d, 0, 1);
-		}
+	&set_php_wrappers_writable($d, 0, 1);
 	
 	# differential file is no longer valid, so clear it
 	&clear_incremental_files($d);
@@ -1001,9 +983,7 @@ my @users = grep { $_->{'unix'} && !$_->{'webowner'} }
 		    &list_domain_users($d, 1, 1, 1, 1);
 my $gid = $d->{'gid'} || $d->{'ugid'};
 foreach my $sd ($d, &get_domain_by("parent", $d->{'id'})) {
-	if (defined(&set_php_wrappers_writable)) {
-		&set_php_wrappers_writable($sd, 1);
-		}
+	&set_php_wrappers_writable($sd, 1);
 	}
 
 # Leave mailbox and custom user homes out of the domain owner's repair.
@@ -1073,9 +1053,7 @@ foreach my $user (@users) {
 	$repair_tree->($user->{'home'}, $user->{'uid'}, $user->{'gid'}, 1);
 	}
 foreach my $sd ($d, &get_domain_by("parent", $d->{'id'})) {
-	if (defined(&set_php_wrappers_writable)) {
-		&set_php_wrappers_writable($sd, 0);
-		}
+	&set_php_wrappers_writable($sd, 0);
 	}
 return @changed_files;
 }
