@@ -4034,7 +4034,7 @@ return (0, $iperr) if ($iperr);
 &lock_file($ssl_letsencrypt_lock);
 &disable_quotas($d);
 my $acme_email = $acme ? $acme->{'email'} : undef;
-$acme_email ||= &get_global_from_address();
+$acme_email ||= join(",", &extract_address_parts(&get_global_from_address()));
 # Request now
 @errs = ();
 if (&domain_has_website($d) && !@wilds && (!$mode || $mode eq "web")) {
