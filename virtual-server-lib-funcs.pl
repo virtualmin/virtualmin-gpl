@@ -1085,6 +1085,10 @@ if ($d) {
 	&read_file_cached($qfile, \%qcache);
 	foreach $u (@users) {
 		$u->{'quota_cache'} = $qcache{$u->{'user'}."_quota"};
+		# A missing Btrfs home has no live quota to read.
+		$u->{'quota'} = $u->{'quota_cache'}
+			if ($u->{'quota_cache'} && !$u->{'quota'} &&
+			    &has_btrfs_quotas() && !-e $u->{'home'});
 		}
 	}
 
@@ -1827,6 +1831,9 @@ my ($user, $olduser, $d, $noaliases) = @_;
 # Users owned by a feature plugin cannot be modified by core
 return if ($user->{'feature_user'} || $user->{'noactions'});
 
+# Try to restore a missing home. Account edits and locking must still work.
+my (undef, $newhome) = &make_mailbox_home_dir($d, $user, 0700);
+
 # Rename any of his cron jobs
 &rename_unix_cron_jobs($user->{'user'}, $olduser->{'user'});
 
@@ -2056,10 +2063,11 @@ if ($user->{'user'} ne $olduser->{'user'}) {
 	&flush_quota_caches();
 	}
 
-# Save his quotas if changed (unless this is the domain owner)
+# Apply changed quotas and restore the limit on a recreated Btrfs home.
 if ($d && $user->{'user'} ne $d->{'user'} &&
     !$user->{'noquota'} &&
-    $user->{'quota'} != $olduser->{'quota'}) {
+    ($user->{'quota'} != $olduser->{'quota'} ||
+     $newhome && $user->{'quota'} && &has_btrfs_quotas())) {
 	&set_user_quotas($user->{'user'}, $user->{'quota'}, $d);
 	if ($user->{'user'} ne $olduser->{'user'}) {
 		&update_user_quota_cache($olduser, $user, 1);
@@ -2559,22 +2567,11 @@ if (-d "$user->{'home'}/.usermin/mailbox") {
 sub create_usermin_module_directory
 {
 my ($user, $mod) = @_;
-foreach my $dir ($user->{'home'}, "$user->{'home'}/.usermin", "$user->{'home'}/.usermin/$mod") {
-	next if ($user->{'webowner'} && $dir eq $user->{'home'});
-	next if ($user->{'domainowner'} && $dir eq $user->{'home'});
-	if (!-e $dir) {
-		if ($dir eq $user->{'home'}) {
-			&make_dir($dir, 0700);
-			&set_ownership_permissions(
-				$user->{'uid'}, $user->{'gid'}, 0700, $dir);
-			}
-		else {
-			&write_as_mailbox_user($user,
-				sub { &make_dir($dir, 0700);
-				      &set_ownership_permissions(undef, undef,
-								 0700, $dir) });
-			}
-		}
+# Usermin stores its settings inside an existing home.
+return if (!-d $user->{'home'});
+foreach my $dir ("$user->{'home'}/.usermin", "$user->{'home'}/.usermin/$mod") {
+	next if (-e $dir);
+	&write_as_mailbox_user($user, sub { &make_dir($dir, 0700) });
 	}
 }
 
@@ -2950,22 +2947,30 @@ my $home = $user->{'home'};
 if ($home) {
 	# Create his homedir
 	my @st = $d ? stat($d->{'home'}) : ( undef, undef, 0755 );
-	my $btrfs_created = 0;
-	# Create mailbox subvolumes before ownership and skeleton initialization.
-	if (&has_btrfs_quotas() && $d) {
-		my ($err, $created) =
-			&ensure_btrfs_user_home($user, $d);
+	my $managed = $d && !$always && $home =~ /^\Q$d->{'home'}\E\//;
+	if ($managed && !-e $home) {
+		# Create as the domain owner before copying skeleton files.
+		my ($err) = &make_mailbox_home_dir($d, $user, $st[2] & 0777);
 		&error($err) if ($err);
-		$btrfs_created = $created;
 		}
-	if (!-e $home || $always || $btrfs_created) {
-		&lock_file($home);
-		&make_dir($home, $st[2] & 0777) if (!-d $home);
-		&set_ownership_permissions($user->{'uid'}, $user->{'gid'},
-					   $st[2] & 0777, $home);
-		&system_logged("chown -R $user->{'uid'}:$user->{'gid'} ".
-			       quotemeta($home));
-		&unlock_file($home);
+	else {
+		my ($err, $created);
+		if (&has_btrfs_quotas() && $d) {
+			($err, $created) = &ensure_btrfs_user_home($user, $d);
+			&error($err) if ($err);
+			}
+		if ($always || $created || !$managed && !-e $home) {
+			&lock_file($home);
+			&make_dir($home, $st[2] & 0777)
+				if (!-d $home);
+			&set_ownership_permissions(
+				$user->{'uid'}, $user->{'gid'},
+				$st[2] & 0777, $home);
+			&system_logged(
+				"chown -R $user->{'uid'}:$user->{'gid'} ".
+				quotemeta($home));
+			&unlock_file($home);
+			}
 		}
 
 	# Copy files into homedir. Don't die if this fails for quota issues

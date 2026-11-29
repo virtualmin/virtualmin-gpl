@@ -3185,6 +3185,12 @@ while(<UFILE>) {
 			&convert_btrfs_restored_user_home($uinfo, $d);
 		&error($btrfs_restore_err) if ($btrfs_restore_err);
 
+		# A mail-only backup has no home data. Create a missing home
+		# before Usermin settings are written into it. The old logins
+		# are already deleted, so restore this one even if that fails.
+		my ($home_err) = &make_mailbox_home_dir($d, $uinfo, 0700);
+		push(@errs, $home_err) if ($home_err);
+
 		# Create the user, which will also add any configured DB account
 		&create_user($uinfo, $d);
 

@@ -963,6 +963,7 @@ user_homeunder2=Website subdirectory
 user_ehome=Missing or invalid home directory
 user_ehome2=User's home directory is relative to the domain, and so must not start with a /
 user_emkhome=Home directory $1 already exists
+user_emkhome2=Home directory $1 could not be created
 user_erenamehome=Home directory $1 could not be renamed
 user_edeletehome=Mailbox account deleted, but home directory $1 could not be removed
 user_ehomeowner=Could not set ownership of mailbox home $1
