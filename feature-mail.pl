@@ -538,19 +538,37 @@ if ($d->{'alias'} && !$d->{'aliasmail'}) {
 &obtain_lock_mail($d);
 &obtain_lock_cron($d);
 
+# A forwarding rule can name a mailbox that will be cloned later.
+my @users = &list_domain_users($oldd, 1, 0, 0, 0);
+my %newlogin;
+my %localto = ( $oldd->{'user'} => $d->{'user'} );
+foreach my $u (@users) {
+	my $old = $u->{'user'};
+	my $as = &guess_append_style($old, $oldd);
+	my $new = &userdom_name(&remove_userdom($old, $oldd), $d, $as);
+	$newlogin{$old} = $new;
+	next if (!$d->{'mail'});
+	$localto{$old} = &need_extra_user({ %$u, 'user' => $new })
+		? &replace_atsign($new) : $new;
+	if ($mail_system == 0 && $old =~ /\@/) {
+		# Postfix can also address this account by its dash login.
+		my $extra = &replace_atsign($old);
+		my $uid = (getpwnam($extra))[2];
+		$localto{$extra} = $localto{$old}
+			if (defined($uid) && $uid == $u->{'uid'});
+		}
+	}
+
 # Clone all users
 my $ucount = 0;
 my $hb = "$d->{'home'}/$config{'homes_dir'}";
-foreach my $u (&list_domain_users($oldd, 1, 0, 0, 0)) {
-	my $newu = { %$u };
+foreach my $u (@users) {
+	my $newu = { %$u, 'user' => $newlogin{$u->{'user'}} };
 	if (!$d->{'mail'}) {
 		delete $newu->{'email'};
 		delete $newu->{'extraemail'};
 		delete $newu->{'to'};
 		}
-	my $as = &guess_append_style($u->{'user'}, $oldd);
-	my $ushort = &remove_userdom($u->{'user'}, $oldd);
-	$newu->{'user'} = &userdom_name($ushort, $d, $as);
 	if ($u->{'uid'} == $d->{'uid'}) {
 		# Web management user, so same UID as new domain
 		$newu->{'uid'} = $d->{'uid'};
@@ -594,7 +612,8 @@ foreach my $u (&list_domain_users($oldd, 1, 0, 0, 0)) {
 	# Fix email forwarding destinations
 	my @to;
 	foreach my $t (@{$newu->{'to'}}) {
-		push(@to, &fix_cloned_alias($t, $u->{'user'}, $oldd, $d));
+		push(@to, &fix_cloned_alias($t, $u->{'user'}, $oldd, $d,
+					   \%localto));
 		}
 	$newu->{'to'} = \@to;
 
@@ -629,7 +648,8 @@ if ($d->{'mail'}) {
 		my ($mailbox, $dom) = split(/\@/, $a->{'from'});
 		my @to;
 		foreach my $t (@{$a->{'to'}}) {
-			push(@to, &fix_cloned_alias($t, $a->{'from'}, $oldd, $d));
+			push(@to, &fix_cloned_alias($t, $a->{'from'}, $oldd,
+						   $d, \%localto));
 			}
 		my $newa = { 'from' => $mailbox."\@".$d->{'dom'},
 				'cmt' => $a->{'cmt'},
@@ -650,12 +670,16 @@ if ($d->{'mail'}) {
 return 1;
 }
 
-# fix_cloned_alias(dest, from, &old-domain, &domain)
+# fix_cloned_alias(dest, from, &old-domain, &domain, &local-logins)
 sub fix_cloned_alias
 {
-my ($t, $from, $oldd, $d) = @_;
+my ($t, $from, $oldd, $d, $localto) = @_;
 my ($atype, $adest) = &alias_type($t, $from);
 if ($atype == 1) {
+	# Mail for the old administrator goes to the clone's administrator.
+	if ($t eq "$oldd->{'user'}\@$oldd->{'dom'}") {
+		return "$d->{'user'}\@$d->{'dom'}";
+		}
 	$t =~ s/\@\Q$oldd->{'dom'}\E$/\@$d->{'dom'}/;
 	}
 elsif ($atype == 2 || $atype == 3 || $atype == 4 ||
@@ -671,6 +695,11 @@ elsif ($atype == 2 || $atype == 3 || $atype == 4 ||
 			&rename_logged($oldadest, $newadest);
 			}
 		}
+	}
+elsif ($atype == 7 || ($atype == 10 && $t ne "./Maildir/")) {
+	# Redirect local delivery only when the destination was cloned.
+	my $login = $atype == 7 ? &unescape_user($adest) : $from;
+	$t = "\\".&escape_user($localto->{$login}) if (exists $localto->{$login});
 	}
 elsif ($atype == 13) {
 	$t =~ s/\Q$oldd->{'id'}\E/$d->{'id'}/;
