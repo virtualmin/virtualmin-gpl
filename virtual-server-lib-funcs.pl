@@ -21106,7 +21106,7 @@ if (&indexof("mail", @clonefeatures) >= 0) {
 # Clone handlers signal failure with 0. Legacy handlers may return undef or
 # an empty string on success, so only an explicit zero is a returned failure.
 foreach my $f (@clonefeatures) {
-	if ($d->{$f}) {
+	if ($d->{$f} || $f eq "mail" && &can_domain_have_users($d)) {
 		my $cfunc = "clone_".$f;
 		my ($fok, $rv) = &try_function($f, $cfunc, $d, $oldd);
 		$ok = 0 if (!$fok || defined($rv) && $rv eq '0');
