@@ -147,6 +147,8 @@ subtest 'CLI fails when the source SSL virtual host is missing' => sub {
 sub check_website
 {
 my ($d, $fpm) = @_;
+ok(virtual_server::check_domain_certificate($d->{'dom'}, $d),
+	'certificate matches the website name');
 foreach my $port ($d->{'web_port'}, $d->{'web_sslport'}) {
 	my ($virt, $vconf) = virtual_server::get_apache_virtual($d->{'dom'}, $port);
 	ok($virt, "virtual host exists on port $port") or next;
