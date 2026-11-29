@@ -3183,7 +3183,12 @@ while(<UFILE>) {
 		# subvolume before quota setup runs as part of user creation.
 		my $btrfs_restore_err =
 			&convert_btrfs_restored_user_home($uinfo, $d);
-		&error($btrfs_restore_err) if ($btrfs_restore_err);
+		if ($btrfs_restore_err) {
+			# Report the failure and restore the remaining logins.
+			push(@errs, &html_escape($uinfo->{'user'}).": ".
+				    $btrfs_restore_err);
+			next;
+			}
 
 		# A mail-only backup has no home data. Create a missing home
 		# before Usermin settings are written into it. The old logins
