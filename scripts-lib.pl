@@ -3695,7 +3695,8 @@ else {
 return $slname if ($text == 2);
 return $shref if ($text == 1);
 return &text($lang, $shref, $slname) if ($lang);
-return &ui_link($shref, $slname, undef, "target=_blank");
+return &ui_tag('a', &html_escape($slname), {
+	'href' => $shref, 'target' => '_blank', 'rel' => 'noopener noreferrer' });
 }
 
 # get_script_link(&dom, &script-info, [full-url], [get-link])
