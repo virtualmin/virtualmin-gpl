@@ -27,7 +27,7 @@ else {
 	$script || &error($text{'scripts_emissing'});
 	$script->{'avail'} || &error($text{'scripts_eavail'});
 	&can_script_version($script, $ver) || &error($text{'scripts_eavail'});
-	&ui_print_header(&domain_in($d), $text{'scripts_intitle'}, "");
+	&ui_print_header(&domain_in($d), $text{'scripts_intitle'}, "", "script_form");
 	}
 
 # Check if the script can be installed
