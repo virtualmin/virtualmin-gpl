@@ -1194,7 +1194,7 @@ $disable_tests = [
 
 	# Test that DNS lookup fails
 	{ 'command' => 'host -t A '.$test_domain,
-	  'antigrep' => &get_default_ip(),
+	  'antigrep' => '(?:^|\s)'.quotemeta(&get_default_ip()).'(?:\s|$)',
 	},
 
 	# Test that DNS lookup works for the disabled domain
@@ -8298,7 +8298,7 @@ $ssl_tests = [
 
 	# Test DNS lookup
 	{ 'command' => 'host -t A '.$test_domain,
-	  'antigrep' => &get_default_ip(),
+	  'antigrep' => '(?:^|\s)'.quotemeta(&get_default_ip()).'(?:\s|$)',
 	},
 
 	# Test HTTP get (which should not redirect)
@@ -8552,7 +8552,7 @@ $ssl_tests = [
 
 	# Test DNS lookup after the restore
 	{ 'command' => 'host -t A '.$test_domain,
-	  'antigrep' => &get_default_ip(),
+	  'antigrep' => '(?:^|\s)'.quotemeta(&get_default_ip()).'(?:\s|$)',
 	},
 
 	# Test HTTPS get after the restore
@@ -13391,7 +13391,7 @@ $clone_tests = [
 
 	# Test DNS lookup
 	{ 'command' => 'host -t A '.$test_clone_domain,
-	  'antigrep' => &get_default_ip(),
+	  'antigrep' => '(?:^|\s)'.quotemeta(&get_default_ip()).'(?:\s|$)',
 	},
 
 	# Test HTTP get
@@ -13641,7 +13641,7 @@ $clonesub_tests = [
 
 	# Test DNS lookup
 	{ 'command' => 'host -t A '.$test_clone_domain,
-	  'antigrep' => &get_default_ip(),
+	  'antigrep' => '(?:^|\s)'.quotemeta(&get_default_ip()).'(?:\s|$)',
 	},
 
 	# Test HTTP get
@@ -14018,13 +14018,13 @@ $ipbackup_tests = [
 	{ 'command' => 'list-domains.pl',
 	  'args' => [ [ 'domain', $test_subdomain ],
 		      [ 'multiline' ] ],
-	  'antigrep' => 'IP address: '.&get_default_ip(),
+	  'antigrep' => 'IP address: '.quotemeta(&get_default_ip()).'(?:\s|$)',
 	  'grep' => 'IP address:.*On',
 	},
 
 	# Check that the sub-server IP resolves OK
 	{ 'command' => 'host -t A '.$test_subdomain,
-	  'antigrep' => &get_default_ip(),
+	  'antigrep' => '(?:^|\s)'.quotemeta(&get_default_ip()).'(?:\s|$)',
 	},
 
 	# Check sub-server website
