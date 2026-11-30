@@ -3220,12 +3220,9 @@ sub can_transfer_domain
 return &master_admin();
 }
 
-# master_admin()
 # Returns 1 if the current user is the master Virtualmin admin
 sub master_admin
 {
-# API accounts never gain a master role, even if their base ACL is incomplete.
-return 0 if ($access{'api_id'});
 return !$access{'noconfig'};
 }
 

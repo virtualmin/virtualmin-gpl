@@ -83,7 +83,7 @@ my @plans = (
 
 	# API accounts can access selected servers and servers they created,
 	# including children of either. Owner and reseller lists do not apply.
-	%access = (api_id => 'creator', api_domains => '1', api_created => 1,
+	%access = (noconfig => 1, api_id => 'creator', api_domains => '1', api_created => 1,
 		api_plans => '20', api_plan => 20, api_templates => '0');
 	ok(can_edit_domain($domains{2}), 'API selection still covers descendants');
 	ok(can_edit_domain($domains{3}), 'API creator still manages its server');
