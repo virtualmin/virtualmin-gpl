@@ -60,26 +60,39 @@ foreach my $provider (&unique(map { $_->{'provider'} } @catalog)) {
 	$provider_labels{$provider} =
 		($info{'shortdesc'} || $info{'desc'} || $mod).($pro ? ' Pro' : '');
 	}
-# Group commands by scope, with descriptions available as tooltips.
-# Keep Pro entries visible but disabled on GPL, with a badge explaining why.
-# Sensitive extra permissions use warning badges with consequence tooltips.
-# Indent extra permissions to distinguish them from executable commands.
-@command_options = map { {
-	'value' => $_->{'key'}, 'label' => $_->{'name'},
-	'level' => $_->{'virtual'} ? 1 : 0,
-	'tag' => $provider_labels{$_->{'provider'}},
-	'badges' => [ $_->{'virtual'} ?
-		[ $text{'apiaccess_option'},
-		  $_->{'warning'} ? 'warning' : 'info' ] : ( ),
-		$_->{'pro'} && !$virtualmin_pro ? [ 'Pro', 'warning' ] : ( ) ],
-	'disabled' => $_->{'pro'} && !$virtualmin_pro,
-	'attrs' => { 'title' => $_->{'desc'} },
-	'group' => { 'label' => $text{$_->{'scoped'} ? 'apiaccess_scoped' :
-		'apiaccess_system'}, 'state' => $_->{'scoped'} ? 'info' : 'warning',
-		'icon' => $_->{'scoped'} ? 'shield' : 'server',
-		'help' => $_->{'scoped'} ? '' : $text{'apiaccess_systemhelp'} }
-	} } sort { $b->{'scoped'} <=> $a->{'scoped'} ||
-		$a->{'name'} cmp $b->{'name'} } @catalog;
+# Show extra permissions under the command that requires them.
+my %extras;
+foreach my $entry (grep { $_->{'virtual'} } @catalog) {
+	push(@{$extras{$entry->{'parent'}}}, $entry);
+	}
+my @command_options;
+foreach my $cmd (sort { $b->{'scoped'} <=> $a->{'scoped'} ||
+			$a->{'name'} cmp $b->{'name'} }
+		 grep { !$_->{'virtual'} } @catalog) {
+	my $group = $cmd->{'scoped'} ?
+		{ 'label' => $text{'apiaccess_scoped'}, 'state' => 'info',
+		  'icon' => 'shield' } :
+		{ 'label' => $text{'apiaccess_system'}, 'state' => 'warning',
+		  'icon' => 'server', 'help' => $text{'apiaccess_systemhelp'} };
+	foreach my $entry ($cmd, sort { $a->{'name'} cmp $b->{'name'} }
+				 @{$extras{$cmd->{'key'}} || []}) {
+		my @badges;
+		if ($entry->{'virtual'}) {
+			# A domain command can have options that affect the whole server.
+			push(@badges, [ $text{$entry->{'scoped'} ?
+				'apiaccess_option' : 'apiaccess_systemoption'},
+				$entry->{'warning'} ? 'warning' : 'info' ]);
+			}
+		my $disabled = $entry->{'pro'} && !$virtualmin_pro;
+		push(@badges, [ 'Pro', 'warning' ]) if ($disabled);
+		push(@command_options, {
+			'value' => $entry->{'key'}, 'label' => $entry->{'name'},
+			'level' => $entry->{'virtual'} ? 1 : 0, 'group' => $group,
+			'tag' => $provider_labels{$entry->{'provider'}},
+			'badges' => \@badges, 'disabled' => $disabled,
+			'attrs' => { 'title' => $entry->{'desc'} } });
+		}
+	}
 # Keep command permissions collapsible and open by default.
 print &ui_hidden_table_start($text{'apiaccess_permissions'}, 'width=100%', 2,
 	'permissions', 1);

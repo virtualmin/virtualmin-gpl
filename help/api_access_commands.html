@@ -19,12 +19,14 @@ saved permissions appear under Allow selected commands.</p>
 names. If a different module takes over a command, you must allow it again.
 Updates within the same module keep the existing permission.</p>
 
-<h4>Commands limited to allowed virtual servers</h4>
+<h4>Virtual server commands</h4>
 
 <p>These commands check access to the target virtual server and apply template and
 plan restrictions where needed. <tt>create-domain</tt> requires an allowed default
 template and plan. Initial quotas come from an allowed plan. Overriding plan
-quotas and reapplying saved quotas have separate extra permissions.</p>
+quotas and reapplying saved quotas have separate extra permissions. Some extra
+permissions can affect the whole server. For example, <tt>modify-domain-home</tt>
+allows a custom home directory outside the virtual server's directory.</p>
 
 <h4>Server-wide commands</h4>
 

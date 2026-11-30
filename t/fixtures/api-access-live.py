@@ -646,19 +646,24 @@ def check_option_ui(extra_entries):
             if tag == 'div':
                 # Text in later rows must not become part of the group name.
                 self.heading = False
+    extras = {entry['key']: entry for entry in extra_entries}
     # Change only the fixture administrator and compare the actual form HTML.
     for theme in ('authentic', 'gray'):
         helper_call('theme-' + theme)
         status, page = request('edit_api_access.cgi?user=' + fixture['user'], admin=True)
         groups = Groups()
         groups.feed(page)
-        for entry in extra_entries:
-            key = entry['key']
-            expected = 'Commands limited to allowed virtual servers' if entry['scoped'] else \
-                       'Server-wide commands'
-            check(key in groups.fields and expected in groups.fields[key][0] and
-                  groups.fields[key][1].get('aria-description') == entry['desc'],
-                  theme + ': correct group and tooltip for ' + entry['name'])
+        check(extras.keys() <= groups.fields.keys(), theme + ': all extra permissions are rendered')
+        parent = None
+        for key, (group, attrs) in groups.fields.items():
+            if key not in extras:
+                parent = key
+                continue
+            entry = extras[key]
+            check(parent == entry['parent'] and group == groups.fields[parent][0],
+                  theme + ': permission appears under its own command: ' + entry['name'])
+            check(attrs.get('aria-description') == entry['desc'],
+                  theme + ': correct tooltip for ' + entry['name'])
             badge = 'ui_badge_warning' if entry.get('warning') else 'ui_badge_info'
             check(badge in groups.badges.get(key, []),
                   theme + ': correct warning badge for ' + entry['name'])
