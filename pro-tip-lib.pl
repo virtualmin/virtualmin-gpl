@@ -405,6 +405,7 @@ foreach my $script (@scripts) {
 	      'name' => $script->{'name'},
 	      'desc' => $script->{'desc'},
 	      'longdesc' => $script->{'longdesc'},
+	      'site' => $script->{'site'},
 	      'categories' => $script->{'categories'},
 	      'pro' => 1
 	      },
