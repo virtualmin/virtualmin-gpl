@@ -13379,6 +13379,26 @@ if (@whois_expired || @whois_nearly) {
 	push(@rv, $expiry_text);
 	}
 
+# Warn about the frozen Ubuntu PHP PPA
+if ($gconfig{'os_type'} eq 'debian-linux') {
+	&foreign_require("software");
+	# Repository support is absent when package updates are disabled
+	my @repos = defined(&software::list_package_repos) ?
+		&software::list_package_repos() : ( );
+	foreach my $repo (@repos) {
+		next if (!$repo->{'enabled'});
+		# Ignore backup files that APT does not use
+		next if ($repo->{'file'} ne $software::sources_list_file &&
+			 $repo->{'file'} !~ /\/[a-zA-Z0-9_.-]+\.(list|sources)$/);
+		next if ($repo->{'url'} !~ m{(?:^|\s)https?://ppa\.launchpad(?:content)?\.net/ondrej/php/ubuntu/?(?:\s|$)});
+		push(@rv, &text('index_warn_php_ppa',
+			"https://www.virtualmin.com/docs/server-components/".
+			"configuring-multiple-php-versions/".
+			"#migrating-from-the-ubuntu-php-ppa"));
+		last;
+		}
+	}
+
 # Check for active but un-used mod_php
 if (&master_admin() && !$config{'mod_php_ok'} && $config{'web'} &&
     &get_apache_mod_php_version()) {
