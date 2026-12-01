@@ -16,16 +16,17 @@ elsif (!$d->{'parent'}) {
 else {
 	print "$text{'move_desc2'}<p>\n";
 	}
-foreach my $warning (&virtual_server_move_warnings($d)) {
-	print &ui_alert_box(&html_escape($warning), 'warn');
-	}
 print &ui_form_start("move.cgi");
 print &ui_hidden("dom", $d->{'id'}),"\n";
 print &ui_table_start($text{'move_header'}, undef, 2);
 
 # Domain being moved
-print &ui_table_row($text{'move_dom'},
-	"<tt>".&show_domain_name($d)."</tt>");
+my $dom_desc = "<tt>".&show_domain_name($d)."</tt>";
+foreach my $warning (&virtual_server_move_warnings($d)) {
+	$dom_desc .= &ui_alert_box(&html_escape($warning), 'warn',
+				 "margin-bottom: 0; margin-top: 3px;");
+	}
+print &ui_table_row($text{'move_dom'}, $dom_desc);
 
 if ($d->{'alias'}) {
 	# New alias target
