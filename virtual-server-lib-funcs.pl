@@ -13380,7 +13380,7 @@ if (@whois_expired || @whois_nearly) {
 	}
 
 # Warn about the frozen Ubuntu PHP PPA
-if ($gconfig{'os_type'} eq 'debian-linux') {
+if ($gconfig{'os_type'} eq 'debian-linux' && &foreign_check("software")) {
 	&foreign_require("software");
 	# Repository support is absent when package updates are disabled
 	my @repos = defined(&software::list_package_repos) ?
