@@ -15694,6 +15694,31 @@ foreach my $k (keys %$d) {
 	}
 }
 
+# virtual_server_move_warnings(&domain, [&new-parent])
+# Check the servers whose Unix owner may change. With no destination yet,
+# include sub-domains that would follow a sub-server promoted to a parent.
+sub virtual_server_move_warnings
+{
+my ($d, $parent) = @_;
+my @doms = ($d);
+if (!$d->{'parent'}) {
+	push(@doms, &get_domain_by("parent", $d->{'id'}));
+	}
+else {
+	push(@doms, &get_domain_by("alias", $d->{'id'}));
+	push(@doms, &get_domain_by("subdom", $d->{'id'})) if (!$parent);
+	}
+
+my @warnings;
+foreach my $f (&list_feature_plugins()) {
+	foreach my $dom (grep { $_->{$f} } @doms) {
+		my $warning = &plugin_call($f, "feature_move_warning", $dom);
+		push(@warnings, $warning) if ($warning);
+		}
+	}
+return @warnings;
+}
+
 # move_virtual_server(&domain, &target)
 # Moves a server to a new owner or changes where an alias points.
 sub move_virtual_server

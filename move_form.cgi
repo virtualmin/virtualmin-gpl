@@ -16,6 +16,9 @@ elsif (!$d->{'parent'}) {
 else {
 	print "$text{'move_desc2'}<p>\n";
 	}
+foreach my $warning (&virtual_server_move_warnings($d)) {
+	print &ui_alert_box(&html_escape($warning), 'warn');
+	}
 print &ui_form_start("move.cgi");
 print &ui_hidden("dom", $d->{'id'}),"\n";
 print &ui_table_start($text{'move_header'}, undef, 2);

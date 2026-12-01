@@ -116,6 +116,10 @@ if ($d->{'subdom'}) {
 	&usage("Sub-domains cannot be moved independently - use unsub-domain.pl first");
 	}
 
+foreach my $warning (&virtual_server_move_warnings($d, $parent)) {
+	&$first_print("Warning: $warning");
+	}
+
 # Call the move function
 if ($parentdomain) {
 	&$first_print(&text('move_doing', $d->{'dom'}, $parent->{'dom'}));
