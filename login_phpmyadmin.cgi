@@ -55,10 +55,10 @@ if ($pma_url =~ /^http:\/\//) {
 		}
 	}
 
-# Domain MySQL credentials always come from the parent domain unless already
+# Use the owner's MySQL login, including a synced admin password.
 $d = &get_domain($d->{'parent'}) if ($d->{'parent'});
-my $dbuser = $d->{'mysql_user'} || &error($text{'databases_login_pma_euser'});
-my $dbpass = $d->{'mysql_pass'} || &error($text{'databases_login_pma_epass'});
+my $dbuser = &mysql_user($d) || &error($text{'databases_login_pma_euser'});
+my $dbpass = &mysql_pass($d) || &error($text{'databases_login_pma_epass'});
 
 # Optional database to open after login
 my $dbname = $in{'dbname'} || '';
