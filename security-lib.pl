@@ -701,9 +701,6 @@ else {
 	$fh = &open_beneath($base, $dir, Fcntl::O_DIRECTORY()) || return 0;
 	}
 
-# Never look up commands or Perl modules relative to the open directory.
-local $ENV{'PATH'} = join(":", grep { m!^/! } split(/:/, $ENV{'PATH'}));
-local @INC = grep { ref($_) || m!^/! } @INC;
 opendir(my $cwd, ".") || return 0;
 my $ok = eval { chdir($fh) && &$code() };
 my $err = $@;
