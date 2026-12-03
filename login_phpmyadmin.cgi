@@ -301,6 +301,19 @@ if ($curl_headers) {
 }
 
 $res = curl_exec($ch);
+if ($res === false && curl_errno($ch) === CURLE_COULDNT_RESOLVE_HOST) {
+	/* If only the browser can resolve the name, retry on this server's
+	   address while keeping the site's HTTPS name and port. */
+	$addr = $_SERVER['SERVER_ADDR'] ?? '';
+	$host = parse_url($login_idx, PHP_URL_HOST);
+	if ($host && filter_var($addr, FILTER_VALIDATE_IP)) {
+		/* Override DNS for this host and port only. */
+		$port = parse_url($login_idx, PHP_URL_PORT) ?? 443;
+		$ip = strpos($addr, ':') === false ? $addr : '['.$addr.']';
+		curl_setopt($ch, CURLOPT_RESOLVE, ["{$host}:{$port}:{$ip}"]);
+		$res = curl_exec($ch);
+	}
+}
 if ($res === false) {
 	fail(502, 'GET failed: '.curl_error($ch));
 }
