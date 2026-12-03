@@ -11914,6 +11914,50 @@ if (!$types || @nctypes) {
 return @dbs;
 }
 
+# get_phpmyadmin_login_links(&domain, [&databases])
+# Returns phpMyAdmin links by MySQL database name for the current user.
+# Uses the domain's databases when none are supplied.
+sub get_phpmyadmin_login_links
+{
+my ($d, $dbs) = @_;
+# Require a website and permission to manage the domain's databases.
+return () unless ($d->{'mysql'} && $d->{'dir'} && &domain_has_website($d) &&
+		  &can_edit_domain($d) && &can_edit_databases($d));
+# Only offer login when the owner's plaintext credentials are available.
+my $owner = $d->{'parent'} ? &get_domain($d->{'parent'}) : $d;
+return () unless ($owner && &mysql_user($owner) && &mysql_pass($owner));
+
+# Keep the existing remote-host restriction for master admins.
+$dbs ||= [ &domain_databases($d, [ 'mysql' ]) ];
+my $master = &master_admin();
+my @mysql = grep { $_->{'type'} eq 'mysql' && $_->{'link'} &&
+		   !($master && $_->{'host'}) } @$dbs;
+return () unless (@mysql);
+
+# Look for phpMyAdmin on the domain.
+my @pma = grep { $_->{'name'} eq 'phpmyadmin' } &list_domain_scripts($d);
+if (!@pma && $d->{'parent'}) {
+	# Fall back to the parent's install.
+	@pma = grep { $_->{'name'} eq 'phpmyadmin' } &list_domain_scripts($owner);
+	}
+if (!@pma) {
+	# Fall back to a global install.
+	@pma = grep { $_->{'name'} eq 'phpmyadmin' }
+		&list_all_global_def_scripts_cached();
+	}
+return () unless (@pma);
+
+# Build links to the login handler, which checks permissions.
+my %links;
+foreach my $db (@mysql) {
+	my $url = 'login_phpmyadmin.cgi?dom='.&urlize($d->{'id'}).
+		  '&amp;dbname='.&urlize($db->{'name'});
+	$links{$db->{'name'}} = &ui_link($url, $text{'databases_login_pma_link'},
+					undef, 'target="_blank" rel="noopener"');
+	}
+return %links;
+}
+
 # all_databases([&domain])
 # Returns a list of all known databases on the system, possibly limited to
 # those relevant for some domain.
