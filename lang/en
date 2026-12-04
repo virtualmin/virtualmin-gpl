@@ -3373,6 +3373,7 @@ rename_ehome3=New home directory already exists
 rename_ehome4=Parent of new home directory does not exist
 rename_scripts=Updating paths in web app database ..
 rename_eparentuser=The username can only be changed for top-level servers
+rename_efeat=Some features failed
 
 cert_title=SSL Certificate
 cert_desc2=This section shows the details of the SSL certificate currently being used by this virtual server.
