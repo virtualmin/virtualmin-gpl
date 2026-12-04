@@ -3281,6 +3281,7 @@ if ($ok) {
 					my $hft =
 					    $homeformat{"$p.tar.gz"} ||
 					    $homeformat{"$p.tar.bz2"}||
+					    $homeformat{"$p.tar.zst"}||
 					    $homeformat{"$p.tar"} ||
 					    $homeformat{"$p.zip"} ||
 					    $homeformat{$backup};
@@ -4217,7 +4218,7 @@ elsif ($mode == 7 || $mode == 8 || $mode == 10 || $mode == 11 || $mode == 12) {
 		my $fullpath;
 		my $prepend;
 		my $pathdir;
-		if ($path =~ /\.(gz|zip|bz2)$/i) {
+		if ($path =~ /\.(gz|zip|bz2|zst|tar)$/i) {
 			# A file was requested - list only the parent dir
 			$pathdir = $path =~ /^(.*)\// ? $1 : "";
 			$fullpath = "/".$server.
@@ -4538,7 +4539,7 @@ elsif ($url =~ /^gcs:\/\/([^\/]+)(\/(\S+))?$/) {
 		@rv = (-1, "Google Cloud Storage has not been configured");
 		}
 	}
-elsif ($url =~ /^dropbox:\/\/([^\/]+\.(gz|zip|bz2|tar))$/) {
+elsif ($url =~ /^dropbox:\/\/([^\/]+\.(gz|zip|bz2|zst|tar))$/) {
 	# Dropbox file at the top level
 	return (-1, "Dropbox cannot be used by this user")
 		if (!&can_use_cloud("dropbox"));
@@ -4574,7 +4575,7 @@ elsif ($url =~ /^azure:\/\/([^\/]+)(\/(\S+))?$/) {
 		@rv = (-1, "Azure Blob Storage has not been configured");
 		}
 	}
-elsif ($url =~ /^drive:\/\/(.*\.(gz|zip|bz2|tar))$/) {
+elsif ($url =~ /^drive:\/\/(.*\.(gz|zip|bz2|zst|tar))$/) {
 	# Google drive folder and file
 	my @w = split(/\//, $1);
 	my $st = &cloud_drive_get_state();
@@ -5339,7 +5340,7 @@ if ($mode == -1) {
 	}
 if ($mode == 0 && defined($fmt) && $fmt == 0) {
 	# For a single-file backup, make sure the filename makes sense
-	$in{$name."_file"} =~ /\.(gz|zip|tar|bz2|Z|tgz|tbz2)$/i ||
+	$in{$name."_file"} =~ /\.(gz|zip|tar|bz2|Z|tgz|tbz2|zst)$/i ||
 		&error($text{'backup_edestext'});
 	}
 if ($mode == 0 && $d) {
@@ -6516,7 +6517,7 @@ elsif ($mode == 3 && $path =~ /\%/) {
 					    $f->{'LastModified'}));
 			}
 		if (($f->{'Key'} =~ /^$re$/ ||
-		     $f->{'Key'} =~ /^$re\/.*\.(tar\.gz|tar\.bz2|zip|tar)$/) &&
+		     $f->{'Key'} =~ /^$re\/.*\.(tar\.gz|tar\.bz2|zip|zst|tar)$/) &&
 		    $f->{'Key'} !~ /\.(dom|info)$/) {
 			# Found one to delete
 			my $ctime = &s3_parse_date($f->{'LastModified'});
