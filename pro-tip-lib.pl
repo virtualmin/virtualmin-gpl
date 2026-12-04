@@ -146,20 +146,14 @@ if ($opts) {
 		if ($opts->{'return_url'});
 	}
 my %tinfo = &get_theme_info($current_theme);
-my ($ptitle, $btncls, $alertcls);
+my ($btncls, $alertcls);
 if ($tinfo{'bootstrap'}) {
-	$ptitle = "&mdash;&nbsp;";
 	$btncls = "btn btn-tiny btn-success";
 	$alertcls = $opts->{'main_icon'} || " fa2 fa2-virtualmin";
 	}
-else {
-	$alert_body1 = "<b>$alert_body1</b>";
-	$alert_body2 = "<b>$alert_body2</b>";
-	}
 my $target_link = $virtualmin_shop_link_cat;
 $target_link = $opts->{'target_link'} if ($opts->{'target_link'});
-my $form = $ptitle .
-    &ui_form_start("@{[&get_webprefix_safe()]}/$module_name/set_seen_pro_tip.cgi", "post") .
+my $form = &ui_form_start("@{[&get_webprefix_safe()]}/$module_name/set_seen_pro_tip.cgi", "post") .
         $alert_body1 .
         $alert_body2 . "<p>\n" . 
         &ui_hidden("tipid", $tipid) .
@@ -170,7 +164,7 @@ my $form = $ptitle .
                 $hide_button_icon2, $btncls ] : undef,
             $hide_button_text3 ? [ 'remind', $hide_button_text3, undef, undef, undef, $hide_button_icon3 ] : undef,
             $hide_button_text ? [ undef, $hide_button_text, undef, undef, undef, $hide_button_icon ] : undef ], undef, 1);
-return &ui_alert_box($form, 'success', undef, undef, $alert_title, $alertcls);
+return &ui_alert_box($form, 'success', undef, 1, $alert_title, $alertcls);
 }
 
 # global_menu_link_pro_tip(global-links-hash-ref)
@@ -405,6 +399,7 @@ foreach my $script (@scripts) {
 	      'name' => $script->{'name'},
 	      'desc' => $script->{'desc'},
 	      'longdesc' => $script->{'longdesc'},
+	      'site' => $script->{'site'},
 	      'categories' => $script->{'categories'},
 	      'pro' => 1
 	      },

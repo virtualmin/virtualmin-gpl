@@ -27,7 +27,7 @@ else {
 	$script || &error($text{'scripts_emissing'});
 	$script->{'avail'} || &error($text{'scripts_eavail'});
 	&can_script_version($script, $ver) || &error($text{'scripts_eavail'});
-	&ui_print_header(&domain_in($d), $text{'scripts_intitle'}, "");
+	&ui_print_header(&domain_in($d), $text{'scripts_intitle'}, "", "script_form");
 	}
 
 # Check if the script can be installed
@@ -81,6 +81,13 @@ if ($ok) {
 	print &ui_table_row($text{'scripts_iname'}, $script->{'desc'});
 	print &ui_table_row($text{'scripts_idesc'}, $script->{'longdesc'})
 		if ($script->{'longdesc'});
+
+	# Show original website
+	if ($script->{'site'}) {
+		print &ui_table_row($text{'scripts_isite'},
+			&script_link($script->{'site'}));
+		}
+
 	print &ui_table_row($text{'scripts_iversion'},
 			    $script->{'vdesc'}->{$ver} || $ver);
 	print &ui_table_row($text{'scripts_iinstver'},
@@ -98,12 +105,6 @@ if ($ok) {
 	$utext = $text{'scripts_iuses_'.$uses};
 	if ($utext) {
 		print &ui_table_row($text{'scripts_iuses'}, $utext);
-		}
-
-	# Show original website
-	if ($script->{'site'}) {
-		print &ui_table_row($text{'scripts_isite'},
-			&script_link($script->{'site'}));
 		}
 
 	# Show installer author

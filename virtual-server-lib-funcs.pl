@@ -1085,6 +1085,10 @@ if ($d) {
 	&read_file_cached($qfile, \%qcache);
 	foreach $u (@users) {
 		$u->{'quota_cache'} = $qcache{$u->{'user'}."_quota"};
+		# A missing Btrfs home has no live quota to read.
+		$u->{'quota'} = $u->{'quota_cache'}
+			if ($u->{'quota_cache'} && !$u->{'quota'} &&
+			    &has_btrfs_quotas() && !-e $u->{'home'});
 		}
 	}
 
@@ -1827,6 +1831,9 @@ my ($user, $olduser, $d, $noaliases) = @_;
 # Users owned by a feature plugin cannot be modified by core
 return if ($user->{'feature_user'} || $user->{'noactions'});
 
+# Try to restore a missing home. Account edits and locking must still work.
+my (undef, $newhome) = &make_mailbox_home_dir($d, $user, 0700);
+
 # Rename any of his cron jobs
 &rename_unix_cron_jobs($user->{'user'}, $olduser->{'user'});
 
@@ -2056,10 +2063,11 @@ if ($user->{'user'} ne $olduser->{'user'}) {
 	&flush_quota_caches();
 	}
 
-# Save his quotas if changed (unless this is the domain owner)
+# Apply changed quotas and restore the limit on a recreated Btrfs home.
 if ($d && $user->{'user'} ne $d->{'user'} &&
     !$user->{'noquota'} &&
-    $user->{'quota'} != $olduser->{'quota'}) {
+    ($user->{'quota'} != $olduser->{'quota'} ||
+     $newhome && $user->{'quota'} && &has_btrfs_quotas())) {
 	&set_user_quotas($user->{'user'}, $user->{'quota'}, $d);
 	if ($user->{'user'} ne $olduser->{'user'}) {
 		&update_user_quota_cache($olduser, $user, 1);
@@ -2559,22 +2567,11 @@ if (-d "$user->{'home'}/.usermin/mailbox") {
 sub create_usermin_module_directory
 {
 my ($user, $mod) = @_;
-foreach my $dir ($user->{'home'}, "$user->{'home'}/.usermin", "$user->{'home'}/.usermin/$mod") {
-	next if ($user->{'webowner'} && $dir eq $user->{'home'});
-	next if ($user->{'domainowner'} && $dir eq $user->{'home'});
-	if (!-e $dir) {
-		if ($dir eq $user->{'home'}) {
-			&make_dir($dir, 0700);
-			&set_ownership_permissions(
-				$user->{'uid'}, $user->{'gid'}, 0700, $dir);
-			}
-		else {
-			&write_as_mailbox_user($user,
-				sub { &make_dir($dir, 0700);
-				      &set_ownership_permissions(undef, undef,
-								 0700, $dir) });
-			}
-		}
+# Usermin stores its settings inside an existing home.
+return if (!-d $user->{'home'});
+foreach my $dir ("$user->{'home'}/.usermin", "$user->{'home'}/.usermin/$mod") {
+	next if (-e $dir);
+	&write_as_mailbox_user($user, sub { &make_dir($dir, 0700) });
 	}
 }
 
@@ -2950,22 +2947,30 @@ my $home = $user->{'home'};
 if ($home) {
 	# Create his homedir
 	my @st = $d ? stat($d->{'home'}) : ( undef, undef, 0755 );
-	my $btrfs_created = 0;
-	# Create mailbox subvolumes before ownership and skeleton initialization.
-	if (&has_btrfs_quotas() && $d) {
-		my ($err, $created) =
-			&ensure_btrfs_user_home($user, $d);
+	my $managed = $d && !$always && $home =~ /^\Q$d->{'home'}\E\//;
+	if ($managed && !-e $home) {
+		# Create as the domain owner before copying skeleton files.
+		my ($err) = &make_mailbox_home_dir($d, $user, $st[2] & 0777);
 		&error($err) if ($err);
-		$btrfs_created = $created;
 		}
-	if (!-e $home || $always || $btrfs_created) {
-		&lock_file($home);
-		&make_dir($home, $st[2] & 0777) if (!-d $home);
-		&set_ownership_permissions($user->{'uid'}, $user->{'gid'},
-					   $st[2] & 0777, $home);
-		&system_logged("chown -R $user->{'uid'}:$user->{'gid'} ".
-			       quotemeta($home));
-		&unlock_file($home);
+	else {
+		my ($err, $created);
+		if (&has_btrfs_quotas() && $d) {
+			($err, $created) = &ensure_btrfs_user_home($user, $d);
+			&error($err) if ($err);
+			}
+		if ($always || $created || !$managed && !-e $home) {
+			&lock_file($home);
+			&make_dir($home, $st[2] & 0777)
+				if (!-d $home);
+			&set_ownership_permissions(
+				$user->{'uid'}, $user->{'gid'},
+				$st[2] & 0777, $home);
+			&system_logged(
+				"chown -R $user->{'uid'}:$user->{'gid'} ".
+				quotemeta($home));
+			&unlock_file($home);
+			}
 		}
 
 	# Copy files into homedir. Don't die if this fails for quota issues
@@ -11909,6 +11914,50 @@ if (!$types || @nctypes) {
 return @dbs;
 }
 
+# get_phpmyadmin_login_links(&domain, [&databases])
+# Returns phpMyAdmin links by MySQL database name for the current user.
+# Uses the domain's databases when none are supplied.
+sub get_phpmyadmin_login_links
+{
+my ($d, $dbs) = @_;
+# Require a website and permission to manage the domain's databases.
+return () unless ($d->{'mysql'} && $d->{'dir'} && &domain_has_website($d) &&
+		  &can_edit_domain($d) && &can_edit_databases($d));
+# Only offer login when the owner's plaintext credentials are available.
+my $owner = $d->{'parent'} ? &get_domain($d->{'parent'}) : $d;
+return () unless ($owner && &mysql_user($owner) && &mysql_pass($owner));
+
+# Keep the existing remote-host restriction for master admins.
+$dbs ||= [ &domain_databases($d, [ 'mysql' ]) ];
+my $master = &master_admin();
+my @mysql = grep { $_->{'type'} eq 'mysql' && $_->{'link'} &&
+		   !($master && $_->{'host'}) } @$dbs;
+return () unless (@mysql);
+
+# Look for phpMyAdmin on the domain.
+my @pma = grep { $_->{'name'} eq 'phpmyadmin' } &list_domain_scripts($d);
+if (!@pma && $d->{'parent'}) {
+	# Fall back to the parent's install.
+	@pma = grep { $_->{'name'} eq 'phpmyadmin' } &list_domain_scripts($owner);
+	}
+if (!@pma) {
+	# Fall back to a global install.
+	@pma = grep { $_->{'name'} eq 'phpmyadmin' }
+		&list_all_global_def_scripts_cached();
+	}
+return () unless (@pma);
+
+# Build links to the login handler, which checks permissions.
+my %links;
+foreach my $db (@mysql) {
+	my $url = 'login_phpmyadmin.cgi?dom='.&urlize($d->{'id'}).
+		  '&amp;dbname='.&urlize($db->{'name'});
+	$links{$db->{'name'}} = &ui_link($url, $text{'databases_login_pma_link'},
+					undef, 'target="_blank" rel="noopener"');
+	}
+return %links;
+}
+
 # all_databases([&domain])
 # Returns a list of all known databases on the system, possibly limited to
 # those relevant for some domain.
@@ -13372,6 +13421,26 @@ if (@whois_expired || @whois_nearly) {
 		$expiry_text .= $expiry_form;
 		}
 	push(@rv, $expiry_text);
+	}
+
+# Warn about the frozen Ubuntu PHP PPA
+if ($gconfig{'os_type'} eq 'debian-linux' && &foreign_check("software")) {
+	&foreign_require("software");
+	# Repository support is absent when package updates are disabled
+	my @repos = defined(&software::list_package_repos) ?
+		&software::list_package_repos() : ( );
+	foreach my $repo (@repos) {
+		next if (!$repo->{'enabled'});
+		# Ignore backup files that APT does not use
+		next if ($repo->{'file'} ne $software::sources_list_file &&
+			 $repo->{'file'} !~ /\/[a-zA-Z0-9_.-]+\.(list|sources)$/);
+		next if ($repo->{'url'} !~ m{(?:^|\s)https?://ppa\.launchpad(?:content)?\.net/ondrej/php/ubuntu/?(?:\s|$)});
+		push(@rv, &text('index_warn_php_ppa',
+			"https://www.virtualmin.com/docs/server-components/".
+			"configuring-multiple-php-versions/".
+			"#migrating-from-the-ubuntu-php-ppa"));
+		last;
+		}
 	}
 
 # Check for active but un-used mod_php
@@ -15687,6 +15756,31 @@ foreach my $k (keys %$d) {
 		$d->{$k} =~ s/$oldhome/$newhome/g;
 		}
 	}
+}
+
+# virtual_server_move_warnings(&domain, [&new-parent])
+# Check the servers whose Unix owner may change. With no destination yet,
+# include sub-domains that would follow a sub-server promoted to a parent.
+sub virtual_server_move_warnings
+{
+my ($d, $parent) = @_;
+my @doms = ($d);
+if (!$d->{'parent'}) {
+	push(@doms, &get_domain_by("parent", $d->{'id'}));
+	}
+else {
+	push(@doms, &get_domain_by("alias", $d->{'id'}));
+	push(@doms, &get_domain_by("subdom", $d->{'id'})) if (!$parent);
+	}
+
+my @warnings;
+foreach my $f (&list_feature_plugins()) {
+	foreach my $dom (grep { $_->{$f} } @doms) {
+		my $warning = &plugin_call($f, "feature_move_warning", $dom);
+		push(@warnings, $warning) if ($warning);
+		}
+	}
+return @warnings;
 }
 
 # move_virtual_server(&domain, &target)
@@ -21101,7 +21195,7 @@ if (&indexof("mail", @clonefeatures) >= 0) {
 # Clone handlers signal failure with 0. Legacy handlers may return undef or
 # an empty string on success, so only an explicit zero is a returned failure.
 foreach my $f (@clonefeatures) {
-	if ($d->{$f}) {
+	if ($d->{$f} || $f eq "mail" && &can_domain_have_users($d)) {
 		my $cfunc = "clone_".$f;
 		my ($fok, $rv) = &try_function($f, $cfunc, $d, $oldd);
 		$ok = 0 if (!$fok || defined($rv) && $rv eq '0');

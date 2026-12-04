@@ -47,7 +47,10 @@ if (!-d $spam_config_dir) {
 	}
 my $spamdir = "$spam_config_dir/$d->{'id'}";
 &make_dir($spamdir, 0750);
-&set_ownership_permissions($d->{'uid'}, $d->{'gid'}, 0750, $spamdir);
+if (!&secure_spam_config_dir($d)) {
+	&$second_print(".. ".$text{'fixperms_err'});
+	return 0;
+	}
 
 &obtain_lock_spam($d);
 &obtain_lock_cron($d);
@@ -189,7 +192,7 @@ if ($recipe2 || $recipe3) {
 &open_tempfile(TOUCH, ">$spamdir/virtualmin.cf", 0, 1);
 &print_tempfile(TOUCH, "whitelist_from $d->{'emailto_addr'}\n");
 &close_tempfile(TOUCH);
-&set_ownership_permissions($d->{'uid'}, $d->{'gid'}, 0755,
+&set_ownership_permissions(0, $d->{'gid'} || $d->{'ugid'}, 0755,
 			  "$spamdir/virtualmin.cf");
 
 # Whitelist all domain mailboxes
@@ -223,6 +226,44 @@ if ($tmpl->{'spamtrap'} eq 'yes') {
 &release_lock_spam($d);
 &$second_print($text{'setup_done'});
 return 1;
+}
+
+# secure_spam_config_dir(&domain, [directory])
+# Keep spam settings root-owned and readable by the server's mail users.
+# Move linked or non-regular config files aside before root writes to them.
+# Returns 1 on success or 0 on failure.
+sub secure_spam_config_dir
+{
+my ($d, $spamdir) = @_;
+$spamdir ||= "$spam_config_dir/$d->{'id'}";
+return 1 if (&is_readonly_mode());
+my @dir = lstat($spamdir);
+return 0 if (!@dir || !-d _);
+my $gid = $d->{'gid'} || $d->{'ugid'};
+if ($dir[4] || $dir[5] != $gid || ($dir[2] & 07777) != 0750) {
+	&set_ownership_permissions(0, $gid, 0750, $spamdir) || return 0;
+	}
+# Webmin also locks each global config file when linking it into this directory.
+opendir(my $dh, $spamdir) || return 0;
+foreach my $name (grep { /\.lock\z/ } readdir($dh)) {
+	my $lock = "$spamdir/$name";
+	my @st = lstat($lock);
+	next if (!@st && $!{'ENOENT'});
+	return 0 if (!@st);
+	next if (-d _ || (-f _ && $st[3] == 1 && !$st[4] && !($st[2] & 0022)));
+	unlink($lock) || $!{'ENOENT'} || return 0;
+	}
+my $spamfile = "$spamdir/virtualmin.cf";
+my @st = lstat($spamfile);
+return $!{'ENOENT'} ? 1 : 0 if (!@st);
+if (-f _ && $st[3] == 1) {
+	return 1 if (!$st[4] && $st[5] == $gid && ($st[2] & 07777) == 0755);
+	return &set_ownership_permissions(0, $gid, 0755, $spamfile);
+	}
+# Keep the old entry without overwriting another backup.
+my $n = 0;
+$n++ while (lstat("$spamfile.unsafe.$n"));
+return rename($spamfile, "$spamfile.unsafe.$n") ? 1 : 0;
 }
 
 # spamassassin_client_command(&domain, [client])
@@ -582,13 +623,15 @@ foreach my $l (@$lref) {
 &flush_file_lines($pm);
 my $spamdir = "$spam_config_dir/$d->{'id'}";
 my $ospamdir = "$spam_config_dir/$oldd->{'id'}";
-&system_logged("rm -rf ".quotemeta($spamdir)."/*");
-&system_logged("cd ".quotemeta($ospamdir)." && tar cf - . | ".
-	       "(cd $spamdir && tar xpf -)");
-
+if (!&secure_spam_config_dir($oldd) ||
+    &system_logged("rm -rf ".quotemeta($spamdir)."/*") ||
+    !&copy_source_dest($ospamdir, $spamdir) || !&secure_spam_config_dir($d)) {
+	&$second_print(".. ".$text{'fixperms_err'});
+	&release_lock_spam($d);
+	return 0;
+	}
 # Fix email addresses in per-domain spamassassin config file
 my $spamfile = "$spamdir/virtualmin.cf";
-&set_ownership_permissions($d->{'uid'}, $d->{'gid'}, undef, $spamfile);
 my $lref = &read_file_lines($spamfile);
 foreach my $l (@$lref) {
 	if ($l =~ /^whitelist_from\s+\Q$oldd->{'emailto_addr'}\E/) {
@@ -658,8 +701,29 @@ my ($d, $file) = @_;
 &obtain_lock_spam($d);
 my $spamrc = "$procmail_spam_dir/$d->{'id'}";
 my $spamdir = "$spam_config_dir/$d->{'id'}";
-&copy_source_dest($file, $spamrc);
-&execute_command(&make_unarchive_command($spamdir, $file."_cf")." 2>&1");
+my $archive = $file."_cf";
+my $ok = 1;
+if (-e $archive && !&is_readonly_mode()) {
+	# Old archives can give the config directory back to the domain owner.
+	# Fix its permissions in private before copying it into place.
+	my $tmp = &tempname();
+	$ok = mkdir($tmp, 0700);
+	if ($ok) {
+		push(@main::temporary_files, $tmp);
+		my $unpacked = "$tmp/config";
+		$ok = mkdir($unpacked, 0700) &&
+		      !&execute_command(
+			&make_unarchive_command($unpacked, $archive)." 2>&1") &&
+		      &secure_spam_config_dir($d, $unpacked) &&
+		      &copy_source_dest($unpacked, $spamdir);
+		&unlink_file($unpacked);
+		}
+	}
+if (!$ok || !&copy_source_dest($file, $spamrc)) {
+	&$second_print($text{'restore_espamconfig'});
+	&release_lock_spam($d);
+	return 0;
+	}
 
 # Fix any incorrect /etc/webmin references
 my $lref = &read_file_lines($spamrc);
@@ -1344,6 +1408,10 @@ elsif ($spam::config{'local_cf'} =~ /^(.*)\//) {
 	$defdir = $1;
 	}
 my $spamdir = "$spam_config_dir/$d->{'id'}";
+if (!&secure_spam_config_dir($d)) {
+	warn "Failed to secure SpamAssassin config for $d->{'dom'}\n";
+	return;
+	}
 if ($defdir) {
 	# Remove any old links
 	opendir(DIR, $spamdir);
@@ -1361,7 +1429,7 @@ if ($defdir) {
 	# Create the new links
 	opendir(DIR, $defdir);
 	foreach my $f (readdir(DIR)) {
-		if ($f ne "." && $f ne "..") {
+		if ($f ne "." && $f ne ".." && $f ne "virtualmin.cf") {
 			&symlink_logged("$defdir/$f", "$spamdir/$f");
 			}
 		}
@@ -1860,8 +1928,14 @@ if ($d) {
 	if ($main::got_lock_spam_dom{$d->{'id'}} == 0) {
 		&require_spam();
 		&lock_file("$procmail_spam_dir/$d->{'id'}");
-		&lock_file("$spam_config_dir/$d->{'id'}");
-		&lock_file("$spam_config_dir/$d->{'id'}/virtualmin.cf");
+		my $dir = "$spam_config_dir/$d->{'id'}";
+		&lock_file($dir);
+		# Older installations gave this directory to the domain owner.
+		if (lstat($dir)) {
+			&secure_spam_config_dir($d) ||
+				&error($text{'fixperms_err'});
+			&lock_file("$dir/virtualmin.cf");
+			}
 		}
 	$main::got_lock_spam_dom{$d->{'id'}}++;
 	}

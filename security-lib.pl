@@ -639,6 +639,47 @@ if ($err) {
 return wantarray ? @rv : $rv[0];
 }
 
+# make_mailbox_home_dir(&domain, &user, perms)
+# Create a missing home as the domain owner. Return an error and a created flag.
+sub make_mailbox_home_dir
+{
+my ($d, $user, $perms) = @_;
+my $dir = $user->{'home'};
+return if (!$d || !$d->{'home'} || !$dir || $user->{'nocreatehome'} ||
+	   $dir !~ /^\Q$d->{'home'}\E\// || -e $dir || &is_readonly_mode());
+my $top = &get_top_domain($d);
+my ($parent, $name) = $dir =~ m!^(.+)/([^/]+)/?\z!s;
+my $error = &text('user_emkhome2', &html_escape($dir));
+return ($error, 0) if (!$top->{'unix'} || !$top->{'uid'} ||
+		       !defined($name) || $name eq '.' || $name eq '..');
+my $ok = &in_domain_home($top, $parent, sub {
+	my $subvolume = &has_btrfs_quotas() && !$user->{'webowner'} &&
+			!&btrfs_legacy_domain_home($top);
+	if ($subvolume) {
+		my ($err, $created) =
+			&ensure_btrfs_subvolume($dir, $top, $name);
+		if ($err) {
+			$error = $err;
+			return 0;
+			}
+		return 0 if (!$created);
+		}
+	# Open the new home with the same permissions used to create it.
+	my $fh = &write_as_domain_user($top, sub {
+		if (!$subvolume && !mkdir($name, 0700)) {
+			$error .= " ($!)";
+			return;
+			}
+		sysopen(my $handle, $name, Fcntl::O_RDONLY() |
+			Fcntl::O_NOFOLLOW() | Fcntl::O_DIRECTORY()) || return;
+		return $handle;
+		});
+	return $fh && (stat($fh))[4] == $top->{'uid'} &&
+	       chmod($perms, $fh) && chown($user->{'uid'}, $user->{'gid'}, $fh);
+	});
+return ($ok ? undef : $error, $ok);
+}
+
 # in_domain_home(&domain, dir, &code)
 # Run a file operation beneath the owner's home without following links.
 sub in_domain_home
@@ -660,9 +701,6 @@ else {
 	$fh = &open_beneath($base, $dir, Fcntl::O_DIRECTORY()) || return 0;
 	}
 
-# Never look up commands or Perl modules relative to the open directory.
-local $ENV{'PATH'} = join(":", grep { m!^/! } split(/:/, $ENV{'PATH'}));
-local @INC = grep { ref($_) || m!^/! } @INC;
 opendir(my $cwd, ".") || return 0;
 my $ok = eval { chdir($fh) && &$code() };
 my $err = $@;

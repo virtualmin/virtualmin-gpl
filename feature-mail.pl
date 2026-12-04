@@ -526,7 +526,7 @@ return 1;
 }
 
 # clone_mail(&domain, &old-domain)
-# Copy all mail aliases and mailboxes from the old domain to the new one
+# Copy the domain's users and, when mail is enabled, its mailboxes and aliases.
 sub clone_mail
 {
 my ($d, $oldd) = @_;
@@ -538,15 +538,37 @@ if ($d->{'alias'} && !$d->{'aliasmail'}) {
 &obtain_lock_mail($d);
 &obtain_lock_cron($d);
 
+# A forwarding rule can name a mailbox that will be cloned later.
+my @users = &list_domain_users($oldd, 1, 0, 0, 0);
+my %newlogin;
+my %localto = ( $oldd->{'user'} => $d->{'user'} );
+foreach my $u (@users) {
+	my $old = $u->{'user'};
+	my $as = &guess_append_style($old, $oldd);
+	my $new = &userdom_name(&remove_userdom($old, $oldd), $d, $as);
+	$newlogin{$old} = $new;
+	next if (!$d->{'mail'});
+	$localto{$old} = &need_extra_user({ %$u, 'user' => $new })
+		? &replace_atsign($new) : $new;
+	if ($mail_system == 0 && $old =~ /\@/) {
+		# Postfix can also address this account by its dash login.
+		my $extra = &replace_atsign($old);
+		my $uid = (getpwnam($extra))[2];
+		$localto{$extra} = $localto{$old}
+			if (defined($uid) && $uid == $u->{'uid'});
+		}
+	}
+
 # Clone all users
 my $ucount = 0;
 my $hb = "$d->{'home'}/$config{'homes_dir'}";
-my $mail_under_home = &mail_under_home();
-foreach my $u (&list_domain_users($oldd, 1, 0, 0, 0)) {
-	my $newu = { %$u };
-	my $as = &guess_append_style($u->{'user'}, $oldd);
-	my $ushort = &remove_userdom($u->{'user'}, $oldd);
-	$newu->{'user'} = &userdom_name($ushort, $d, $as);
+foreach my $u (@users) {
+	my $newu = { %$u, 'user' => $newlogin{$u->{'user'}} };
+	if (!$d->{'mail'}) {
+		delete $newu->{'email'};
+		delete $newu->{'extraemail'};
+		delete $newu->{'to'};
+		}
 	if ($u->{'uid'} == $d->{'uid'}) {
 		# Web management user, so same UID as new domain
 		$newu->{'uid'} = $d->{'uid'};
@@ -590,7 +612,8 @@ foreach my $u (&list_domain_users($oldd, 1, 0, 0, 0)) {
 	# Fix email forwarding destinations
 	my @to;
 	foreach my $t (@{$newu->{'to'}}) {
-		push(@to, &fix_cloned_alias($t, $u->{'user'}, $oldd, $d));
+		push(@to, &fix_cloned_alias($t, $u->{'user'}, $oldd, $d,
+					   \%localto));
 		}
 	$newu->{'to'} = \@to;
 
@@ -607,19 +630,7 @@ foreach my $u (&list_domain_users($oldd, 1, 0, 0, 0)) {
 
 	# Create the user
 	&create_user($newu, $d);
-	&create_mail_file($newu, $d);
-
-	# Clone mail files under /var/mail , if needed
-	if ($mail_under_home) {
-		my $oldmf = &user_mail_file($u);
-		my $newmf = &user_mail_file($newu);
-		my @st = stat($newmf);
-		if (@st && -r $oldmf) {
-			&copy_source_dest($oldmf, $newmf);
-			&set_ownership_permissions(
-				$st[5], $st[5], $st[2]&0777, $newmf);
-			}
-		}
+	&create_mail_file($newu, $d) if ($d->{'mail'});
 
 	# Copy user cron jobs
 	&copy_unix_cron_jobs($newu->{'user'}, $u->{'user'});
@@ -628,40 +639,47 @@ foreach my $u (&list_domain_users($oldd, 1, 0, 0, 0)) {
 	}
 &$second_print(&text('clone_maildone', $ucount));
 
-# Clone all aliases
-&$first_print($text{'clone_mail1'});
-my %already = map { $_->{'from'}, $_ } &list_domain_aliases($d, 0);
-my $acount = 0;
-foreach my $a (&list_domain_aliases($oldd, 1)) {
-	my ($mailbox, $dom) = split(/\@/, $a->{'from'});
-	my @to;
-	foreach my $t (@{$a->{'to'}}) {
-		push(@to, &fix_cloned_alias($t, $a->{'from'}, $oldd, $d));
+# Copy email aliases only when mail is enabled.
+if ($d->{'mail'}) {
+	&$first_print($text{'clone_mail1'});
+	my %already = map { $_->{'from'}, $_ } &list_domain_aliases($d, 0);
+	my $acount = 0;
+	foreach my $a (&list_domain_aliases($oldd, 1)) {
+		my ($mailbox, $dom) = split(/\@/, $a->{'from'});
+		my @to;
+		foreach my $t (@{$a->{'to'}}) {
+			push(@to, &fix_cloned_alias($t, $a->{'from'}, $oldd,
+						   $d, \%localto));
+			}
+		my $newa = { 'from' => $mailbox."\@".$d->{'dom'},
+				'cmt' => $a->{'cmt'},
+				'to' => \@to };
+		if (!$already{$newa->{'from'}}) {
+			&create_virtuser($newa);
+			$acount++;
+			}
 		}
-	my $newa = { 'from' => $mailbox."\@".$d->{'dom'},
-			'cmt' => $a->{'cmt'},
-			'to' => \@to };
-	if (!$already{$newa->{'from'}}) {
-		&create_virtuser($newa);
-		$acount++;
-		}
+	&break_autoreply_alias_links($d);
+	&create_autoreply_alias_links($d);
+	&sync_alias_virtuals($d);
+	&$second_print(&text('clone_maildone', $acount));
 	}
-&break_autoreply_alias_links($d);
-&create_autoreply_alias_links($d);
-&sync_alias_virtuals($d);
-&$second_print(&text('clone_maildone', $acount));
 
 &release_lock_cron($d);
 &release_lock_mail($d);
 return 1;
 }
 
-# fix_cloned_alias(dest, from, &old-domain, &domain)
+# fix_cloned_alias(dest, from, &old-domain, &domain, &local-logins)
 sub fix_cloned_alias
 {
-my ($t, $from, $oldd, $d) = @_;
+my ($t, $from, $oldd, $d, $localto) = @_;
 my ($atype, $adest) = &alias_type($t, $from);
 if ($atype == 1) {
+	# Mail for the old administrator goes to the clone's administrator.
+	if ($t eq "$oldd->{'user'}\@$oldd->{'dom'}") {
+		return "$d->{'user'}\@$d->{'dom'}";
+		}
 	$t =~ s/\@\Q$oldd->{'dom'}\E$/\@$d->{'dom'}/;
 	}
 elsif ($atype == 2 || $atype == 3 || $atype == 4 ||
@@ -677,6 +695,11 @@ elsif ($atype == 2 || $atype == 3 || $atype == 4 ||
 			&rename_logged($oldadest, $newadest);
 			}
 		}
+	}
+elsif ($atype == 7 || ($atype == 10 && $t ne "./Maildir/")) {
+	# Redirect local delivery only when the destination was cloned.
+	my $login = $atype == 7 ? &unescape_user($adest) : $from;
+	$t = "\\".&escape_user($localto->{$login}) if (exists $localto->{$login});
 	}
 elsif ($atype == 13) {
 	$t =~ s/\Q$oldd->{'id'}\E/$d->{'id'}/;
@@ -3183,7 +3206,18 @@ while(<UFILE>) {
 		# subvolume before quota setup runs as part of user creation.
 		my $btrfs_restore_err =
 			&convert_btrfs_restored_user_home($uinfo, $d);
-		&error($btrfs_restore_err) if ($btrfs_restore_err);
+		if ($btrfs_restore_err) {
+			# Report the failure and restore the remaining logins.
+			push(@errs, &html_escape($uinfo->{'user'}).": ".
+				    $btrfs_restore_err);
+			next;
+			}
+
+		# A mail-only backup has no home data. Create a missing home
+		# before Usermin settings are written into it. The old logins
+		# are already deleted, so restore this one even if that fails.
+		my ($home_err) = &make_mailbox_home_dir($d, $uinfo, 0700);
+		push(@errs, $home_err) if ($home_err);
 
 		# Create the user, which will also add any configured DB account
 		&create_user($uinfo, $d);

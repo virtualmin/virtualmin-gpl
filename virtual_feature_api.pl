@@ -60,6 +60,13 @@ sub feature_warnings
 {
 }
 
+# feature_move_warning(&domain)
+# Returns a plain-text warning if moving this domain to a different Unix
+# owner could disrupt this feature, or undef if the move needs no warning.
+sub feature_move_warning
+{
+}
+
 # feature_clash(&domain)
 # Returns undef if there is no clash for this domain for this feature, or
 # an error message if so

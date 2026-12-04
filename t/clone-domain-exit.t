@@ -32,6 +32,12 @@ subtest 'invalid cloned username' => sub {
 		'CLI applies the shared account-name validator');
 	};
 
+subtest 'clone accounts on a server without mail' => sub {
+	my ($status, $output) = run_cli('accounts', 'success', '');
+	is($status, 0, 'clone completes');
+	like($output, qr/Copying accounts without mail/, 'clone runs the account handler');
+	};
+
 # Exercise the real Apache early returns, through the real CLI entry point.
 foreach my $feature (qw(web ssl)) {
 	foreach my $missing (qw(source target)) {
@@ -144,7 +150,7 @@ done_testing();
 sub load_functions
 {
 foreach my $spec (
-	[ 'virtual-server-lib-funcs.pl', qw(clone_virtual_server try_function try_plugin_call) ],
+	[ 'virtual-server-lib-funcs.pl', qw(clone_virtual_server can_domain_have_users try_function try_plugin_call) ],
 	[ 'feature-web.pl', qw(clone_web obtain_lock_web release_lock_web) ],
 	[ 'feature-ssl.pl', 'clone_ssl' ],
 	[ 'feature-postgres.pl', 'clone_postgres' ],
@@ -202,6 +208,10 @@ $source = { id => 'source-id', dom => 'source.invalid', user => 'source',
 	home => "$tmp/source", template => 0, web_port => 80, web_sslport => 443,
 	db => 'source', prefix => 'source',
 	map { $_ => 1 } (@features, @plugins) };
+if ($feature eq 'accounts') {
+	$source->{'dir'} = 1;
+	push(@features, 'mail');
+	}
 open(my $lang, '<', "$root/lang/en") or die $!;
 while (<$lang>) {
 	chomp;
@@ -345,6 +355,7 @@ sub foreign_call {
 }
 
 # Probe return values independently of printing and other side effects.
+sub clone_mail { print "Copying accounts without mail\n" unless $_[0]->{'mail'}; return 1; }
 sub clone_probe { return $feature =~ /^(plugin|post)$/ ? 1 : probe_result(); }
 sub clone_after {
 	print "Later core feature ran\n";

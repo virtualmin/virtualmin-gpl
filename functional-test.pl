@@ -1194,7 +1194,7 @@ $disable_tests = [
 
 	# Test that DNS lookup fails
 	{ 'command' => 'host -t A '.$test_domain,
-	  'antigrep' => &get_default_ip(),
+	  'antigrep' => '(?:^|\s)'.quotemeta(&get_default_ip()).'(?:\s|$)',
 	},
 
 	# Test that DNS lookup works for the disabled domain
@@ -8298,7 +8298,7 @@ $ssl_tests = [
 
 	# Test DNS lookup
 	{ 'command' => 'host -t A '.$test_domain,
-	  'antigrep' => &get_default_ip(),
+	  'antigrep' => '(?:^|\s)'.quotemeta(&get_default_ip()).'(?:\s|$)',
 	},
 
 	# Test HTTP get (which should not redirect)
@@ -8552,7 +8552,7 @@ $ssl_tests = [
 
 	# Test DNS lookup after the restore
 	{ 'command' => 'host -t A '.$test_domain,
-	  'antigrep' => &get_default_ip(),
+	  'antigrep' => '(?:^|\s)'.quotemeta(&get_default_ip()).'(?:\s|$)',
 	},
 
 	# Test HTTPS get after the restore
@@ -13200,6 +13200,13 @@ else {
 		];
 	}
 
+my (undef, undef, undef, $clone_maildir) =
+	$config{'mail'} ? &get_mail_style() : ();
+my $clone_user_home = "$test_clone_domain_home/$config{'homes_dir'}/$test_user";
+my $clone_local_user = $config{'mail'} &&
+	&need_extra_user({ 'user' => $test_full_clone_user })
+	? &replace_atsign($test_full_clone_user)
+	: &escape_user($test_full_clone_user);
 $clone_tests = [
 	# Create a parent domain to be cloned
 	{ 'command' => 'create-domain.pl',
@@ -13227,11 +13234,6 @@ $clone_tests = [
 		      [ 'from', $test_alias ],
 		      [ 'to', 'nobody@virtualmin.com' ] ],
 	},
-	{ 'command' => 'create-simple-alias.pl',
-	  'args' => [ [ 'domain', $test_domain ],
-		      [ 'from', $test_alias.'2' ],
-		      [ 'autoreply', 'Test autoreply' ] ],
-	},
 
 	# Add a mailbox
 	{ 'command' => 'create-user.pl',
@@ -13245,6 +13247,13 @@ $clone_tests = [
 		      [ 'extra', 'fred@'.$test_domain ],
 		      [ 'mysql', $test_domain_db ],
 		      [ 'mysql', $test_domain_db.'_extra' ] ],
+	},
+	{ 'command' => 'create-simple-alias.pl',
+	  'args' => [ [ 'domain', $test_domain ],
+		      [ 'from', $test_alias.'2' ],
+		      [ 'local', $test_full_user ],
+		      [ 'forward', $test_domain_user.'@'.$test_domain ],
+		      [ 'autoreply', 'Test autoreply' ] ],
 	},
 	{ 'command' => 'modify-user.pl',
 	  'args' => [ [ 'domain', $test_domain ],
@@ -13338,10 +13347,18 @@ $clone_tests = [
 	{ 'command' => 'list-simple-aliases.pl',
 	  'args' => [ [ 'domain', $test_clone_domain ],
 		      [ 'multiline' ] ],
-	  'grep' => [ 'Autoreply message: Test autoreply' ],
+	  'grep' => [ 'Autoreply message: Test autoreply',
+		      'Forward: '.quotemeta($test_clone_domain_user.'@'.
+					    $test_clone_domain).'$',
+		      'Local user: '.quotemeta($clone_local_user).'$' ],
 	},
 
 	# Check mailboxes
+	$clone_maildir ? (
+		{ 'command' => 'test -w '.
+			       quotemeta("$clone_user_home/$clone_maildir/new"),
+		  'user' => $test_full_clone_user },
+		) : ( ),
 	{ 'command' => 'list-users.pl',
 	  'args' => [ [ 'domain' => $test_clone_domain ],
 		      [ 'user' => $test_user ],
@@ -13354,6 +13371,7 @@ $clone_tests = [
 		      'Email address: '.$test_user.'@'.$test_clone_domain,
 		      'Extra addresses: bob@'.$test_clone_domain.
 		      		     ' fred@'.$test_clone_domain,
+		      'Deliver to user: Yes',
 		      'Forward: jack@'.$test_clone_domain,
 		      'Forward: jill@'.$test_clone_domain,
 		      'Autoreply message: User autoreply',
@@ -13373,7 +13391,7 @@ $clone_tests = [
 
 	# Test DNS lookup
 	{ 'command' => 'host -t A '.$test_clone_domain,
-	  'antigrep' => &get_default_ip(),
+	  'antigrep' => '(?:^|\s)'.quotemeta(&get_default_ip()).'(?:\s|$)',
 	},
 
 	# Test HTTP get
@@ -13623,7 +13641,7 @@ $clonesub_tests = [
 
 	# Test DNS lookup
 	{ 'command' => 'host -t A '.$test_clone_domain,
-	  'antigrep' => &get_default_ip(),
+	  'antigrep' => '(?:^|\s)'.quotemeta(&get_default_ip()).'(?:\s|$)',
 	},
 
 	# Test HTTP get
@@ -14000,13 +14018,13 @@ $ipbackup_tests = [
 	{ 'command' => 'list-domains.pl',
 	  'args' => [ [ 'domain', $test_subdomain ],
 		      [ 'multiline' ] ],
-	  'antigrep' => 'IP address: '.&get_default_ip(),
+	  'antigrep' => 'IP address: '.quotemeta(&get_default_ip()).'(?:\s|$)',
 	  'grep' => 'IP address:.*On',
 	},
 
 	# Check that the sub-server IP resolves OK
 	{ 'command' => 'host -t A '.$test_subdomain,
-	  'antigrep' => &get_default_ip(),
+	  'antigrep' => '(?:^|\s)'.quotemeta(&get_default_ip()).'(?:\s|$)',
 	},
 
 	# Check sub-server website

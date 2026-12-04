@@ -478,10 +478,9 @@ if ($d->{'ssl_same'} && !&check_domain_certificate($d->{'dom'}, $d)) {
 	&break_ssl_linkage($d, $oldsame);
 	}
 
-# Preserve a CA-issued certificate obtained for the clone during creation
+# Preserve the clone's certificate if it matches the new domain
 my $info = !$d->{'ssl_same'} ? &cert_info($d) : undef;
-my $keepcert = $info && !$info->{'self'} &&
-	       &check_domain_certificate($d->{'dom'}, $info);
+my $keepcert = $info && &check_domain_certificate($d->{'dom'}, $info);
 
 # Copy changed external SSL files as a fallback
 if (!$d->{'ssl_same'} && !$keepcert) {
@@ -4034,7 +4033,7 @@ return (0, $iperr) if ($iperr);
 &lock_file($ssl_letsencrypt_lock);
 &disable_quotas($d);
 my $acme_email = $acme ? $acme->{'email'} : undef;
-$acme_email ||= &get_global_from_address();
+$acme_email ||= join(",", &extract_address_parts(&get_global_from_address()));
 # Request now
 @errs = ();
 if (&domain_has_website($d) && !@wilds && (!$mode || $mode eq "web")) {
