@@ -10387,6 +10387,8 @@ push(@rv, { 'id' => 0,
 	    'default' => 1,
 	    'web' => $config{'apache_config'},
 	    'web_ssl' => $config{'apache_ssl_config'},
+	    'web_fcgisockets' => $config{'web_fcgisockets'},
+	    'web_fcgisocketowners' => $config{'web_fcgisocketowners'},
 	    'web_user' => $config{'web_user'},
 	    'web_fcgiwrap' => $config{'fcgiwrap'},
 	    'web_cgimode' => $config{'cgimode'},
@@ -10766,6 +10768,8 @@ if ($tmpl->{'id'} == 0) {
 		}
 	$config{'apache_config'} = $tmpl->{'web'};
 	$config{'apache_ssl_config'} = $tmpl->{'web_ssl'};
+	$config{'web_fcgisockets'} = $tmpl->{'web_fcgisockets'};
+	$config{'web_fcgisocketowners'} = $tmpl->{'web_fcgisocketowners'};
 	$config{'web_user'} = $tmpl->{'web_user'};
 	delete($config{'fcgiwrap'});
 	$config{'cgimode'} = $tmpl->{'web_cgimode'};

@@ -110,6 +110,7 @@ configuration and original running state.
 | `letsencrypt-renewal.t` | Tests lifetime-based ACME renewal windows and the hidden global maximum, including invalid and unset values. |
 | `whois-collection.t` | Tests exact, wildcard, exception, private and IDN suffix rules. Confirms that WHOIS requests run without domain locks and preserve concurrent changes. |
 | `apache-clone-vm.t` | Real Apache directive preservation, missing-vhost lock cleanup, document roots, and PHP-FPM requests during cloning. Requires an explicit opt-in on a disposable Virtualmin Apache VM. |
+| `fcgi-socket-limit.t` | Checks template socket paths, PHP-FPM pool name expansion, and the HTTP and HTTPS socket rules. Also checks when template edits trigger an Apache reload. Uses in-memory virtual hosts. |
 | `post-actions.t` | Post-action status reporting, callback compatibility, filtering and deduplication, plus Apache backend errors and restart lock cleanup. Runs without host changes. |
 | `clone-post-actions-vm.t` | Clone exit status after hook, Apache configuration, reload command and post-action failures. Checks a successful HTTP clone and fixture cleanup on an explicitly opted-in disposable Apache VM. |
 | `clone-domain-exit.t` | Feature, plugin, post-action and after-clone command failures reach the CLI exit status. Covers empty, successful and partially failed database clones, legacy return values, and cleanup. Runs with in-memory fixtures and no host changes. |
