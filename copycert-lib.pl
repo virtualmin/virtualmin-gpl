@@ -323,7 +323,6 @@ if ($config{'dns'} && !&is_dns_remote()) {
 	foreach my $tls (&bind8::find("tls", $conf)) {
 		my $key = &bind8::find_value("key-file", $tls->{'members'});
 		my $cert = &bind8::find_value("cert-file", $tls->{'members'});
-		my $ca = &bind8::find_value("ca-file", $tls->{'members'});
 
 		# Find the port using this TLS key
 		my @listen = &bind8::find("listen-on", $opts->{'members'});
@@ -341,7 +340,6 @@ if ($config{'dns'} && !&is_dns_remote()) {
 			push(@svcs, { 'id' => 'bind',
 				      'cert' => $cert,
 				      'key' => $key,
-				      'ca' => $ca,
 				      'prefix' => 'bind',
 				      'port' => $port, });
 			last;
@@ -1028,11 +1026,15 @@ foreach my $t (&bind8::find("tls", $conf)) {
 	$tls = $t if ($t->{'values'}->[0] eq $tlsname);
 	}
 my $dir = &bind8::base_directory($conf, 1);
+
+# Build the full chain here, as newkey.cgi updates ssl_combined afterwards
+my $certdata = &read_file_contents($d->{'ssl_cert'})."\n";
+$certdata .= &read_file_contents($d->{'ssl_chain'})."\n" if ($d->{'ssl_chain'});
 if (!$tls) {
 	# No, so we need to add it and copy across the key files
 	my $cert = $dir."/".$tlsname.".cert";
 	&lock_file($cert);
-	&copy_source_dest($d->{'ssl_cert'}, $cert);
+	&write_file_contents($cert, $certdata);
 	&bind8::set_ownership($cert);
 	&unlock_file($cert);
 
@@ -1041,15 +1043,6 @@ if (!$tls) {
 	&copy_source_dest($d->{'ssl_key'}, $key);
 	&bind8::set_ownership($key);
 	&unlock_file($key);
-
-	my $ca;
-	if ($d->{'ssl_chain'}) {
-		$ca = $dir."/".$tlsname.".ca";
-		&lock_file($ca);
-		&copy_source_dest($d->{'ssl_chain'}, $ca);
-		&bind8::set_ownership($ca);
-		&unlock_file($ca);
-		}
 
 	# Add the TLS directive
 	my $tls = { 'name' => 'tls',
@@ -1064,12 +1057,6 @@ if (!$tls) {
 			   },
 			]
 		  };
-	if ($ca) {
-		push(@{$tls->{'members'}},
-		     { 'name' => 'ca-file',
-		       'values' => [ $ca ]
-		     });
-		}
 	&bind8::save_directive($parent, [ ], [ $tls ]);
 	&$second_print($text{'setup_done'});
 	}
@@ -1080,7 +1067,7 @@ else {
 	my $ca = &bind8::find_value("ca-file", $tls->{'members'});
 
 	&lock_file($cert);
-	&copy_source_dest($d->{'ssl_cert'}, $cert);
+	&write_file_contents($cert, $certdata);
 	&bind8::set_ownership($cert);
 	&unlock_file($cert);
 
@@ -1089,23 +1076,9 @@ else {
         &bind8::set_ownership($key);
         &unlock_file($key);
 
-	if ($d->{'ssl_chain'} && !$ca) {
-		# No CA before, but there is one now!
-		$ca = $dir."/".$tlsname.".ca";
-		my $cadir = { 'name' => 'ca-file',
-			      'values' => [ $ca ] };
-		&bind8::save_directive($tls, "ca-file", [ $cadir ]);
-		}
-	elsif (!$d->{'ssl_chain'} && $ca) {
-		# CA exists in the BIND config, but no longer needed
+	# Remove our old chain setting, but keep custom client trust files
+	if ($ca eq "$dir/$tlsname.ca") {
 		&bind8::save_directive($tls, "ca-file", []);
-		$ca = undef;
-		}
-	if ($ca) {
-		&lock_file($ca);
-		&copy_source_dest($d->{'ssl_chain'}, $ca);
-		&bind8::set_ownership($ca);
-		&unlock_file($ca);
 		}
 
 	&$second_print($text{'copycert_bind2'});
