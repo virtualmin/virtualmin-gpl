@@ -1,4 +1,6 @@
 #### Version 8.4.0
+* Add API accounts with command, virtual server, template and plan permissions so integrations do not need a master administrator login
+* Add root-only CLI commands to create, update, list and delete API accounts
 * Fix symbolic links causing to change ownership of the wrong file during a mailbox edit, move the wrong directory during a mailbox rename, or delete files outside the intended home
 * Fix mailbox renames that could move the home directory and mail files before validation passed or remove the user's other SSH keys when updating one key
 * Fix ACME certificates renewing too early by adapting the renewal window to their lifetime and using the hidden `acme_renewal_max_days` global maximum instead of per-template settings [forum.virtualmin.com/t/138152](https://forum.virtualmin.com/t/let-s-encrypt-to-cut-ssl-certificate-lifetimes-to-64-days-in-february-2027/138152)
