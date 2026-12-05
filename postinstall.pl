@@ -206,9 +206,17 @@ foreach my $d (&list_domains()) {
 		}
 	}
 
-# Force a restart of Apache, to apply writelogs.pl changes
+# One Apache reload applies the writelogs and socket rule changes.
 if ($config{'web'}) {
 	&require_apache();
+
+	# Aliases that share a virtual host get the rule from their target.
+	foreach my $d (grep { $_->{'web'} && !$_->{'alias_mode'} }
+			    &list_domains()) {
+		&obtain_lock_web($d);
+		&save_domain_fcgi_socket_limit($d);
+		&release_lock_web($d);
+		}
 	&restart_apache();
 	}
 

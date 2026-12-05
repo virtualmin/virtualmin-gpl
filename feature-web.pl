@@ -224,6 +224,9 @@ else {
 	&setup_apache_logs($d, $log, $elog);
 	&link_apache_logs($d, $log, $elog);
 	$d->{'alias_mode'} = 0;
+
+	# New sites need the socket rule even when the template skips PHP setup.
+	&save_domain_fcgi_socket_limit($d);
 	}
 &$second_print($text{'setup_done'});
 
@@ -551,6 +554,9 @@ if (@newsa) {
 	&apache::save_directive("ServerAlias", \@newsa, $vconf, $conf);
 	&flush_file_lines($virt->{'file'});
 	}
+
+# Replace the source site's socket rule with one for the clone.
+&save_domain_fcgi_socket_limit($d);
 }
 
 # is_empty(&lref|file)
@@ -794,6 +800,10 @@ else {
 		# Re-setup the fcgiwrap server
 		&delete_fcgiwrap_server($oldd);
 		&setup_fcgiwrap_server($d);
+		}
+	if ($d->{'template'} ne $oldd->{'template'}) {
+		# The new template may allow different sockets.
+		$rv += &save_domain_fcgi_socket_limit($d);
 		}
 
 	# If any other rename step fails becuase no <virtualhost> was found,
@@ -1865,6 +1875,9 @@ if ($virt) {
 			}
 		}
 
+	# An alias with its own virtual host skips the PHP setup above.
+	# Restore its socket rule here.
+	&save_domain_fcgi_socket_limit($d) if ($d->{'alias'});
 	&register_post_action(\&restart_apache);
 	$rv = 1;
 	}
@@ -2601,7 +2614,8 @@ my $hr;
 my @cgimodes = &has_cgi_support();
 if ($config{'web'}) {
 	# Work out fields to disable when Apache is in default mode
-	my @webfields = ( "web", "web_ssl", "user_def",
+	my @webfields = ( "web", "web_ssl", "web_fcgisockets",
+			     "web_fcgisocketowners", "user_def",
 			     "html_dir", "html_dir_def", "html_perms",
 			     "web_port", "web_sslport",
 			     "web_ssi", "web_ssi_suffix",
@@ -2632,6 +2646,19 @@ if ($config{'web'}) {
 		&ui_textarea("web_ssl",
 			     join("\n", split(/\t/, $tmpl->{'web_ssl'})),
 			     5, 60));
+
+	# Templates store paths separated by tabs. Show one path per line, with
+	# the trust setting for domain-owned directories below the list.
+	print &ui_table_row(
+		&hlink($text{'tmpl_webfcgisockets'}, "template_webfcgisockets"),
+		&ui_textarea("web_fcgisockets",
+			join("\n", split(/\t/, $tmpl->{'web_fcgisockets'})),
+			3, 60)."<br>\n".
+		&ui_toggle({ 'name' => 'web_fcgisocketowners',
+			     'checked' =>
+				$tmpl->{'web_fcgisocketowners'} eq '1',
+			     'state' => 'danger',
+			     'label' => $text{'tmpl_webfcgisocketowners'} }));
 
 	# Input for Apache user to add to domain's group
 	print &ui_table_row(&hlink($text{'newweb_user'}, "template_user_def"),
@@ -2897,6 +2924,14 @@ if ($config{'web'}) {
 		&error($err) if ($err);
 		$in{'web_ssl'} =~ s/\r?\n/\t/g;
 		$tmpl->{'web_ssl'} = $in{'web_ssl'};
+
+		# Store the socket list only if every path is valid.
+		my $sockets = $in{'web_fcgisockets'};
+		my $owners = $in{'web_fcgisocketowners'} eq '1' ? 1 : 0;
+		$err = &parse_fcgi_socket_paths(\$sockets, $owners);
+		&error($err) if ($err);
+		$tmpl->{'web_fcgisockets'} = $sockets;
+		$tmpl->{'web_fcgisocketowners'} = $owners;
 		if ($in{'html_dir_def'}) {
 			delete($tmpl->{'web_html_dir'});
 			}
@@ -3070,10 +3105,11 @@ $tmpl->{'web_redirects'} = join("\t", map { join(" ", @$_) } @redirs);
 $tmpl->{'web_sslredirect'} = $in{'sslredirect'};
 }
 
-# postsave_template_web(&template)
+# postsave_template_web(&template, &old-template)
 # Called after a template is saved
 sub postsave_template_web
 {
+my ($tmpl, $oldtmpl) = @_;
 if ($tmpl->{'id'} == 0) {
 	# If the web or SSL ports were changed, all existing virtual hosts
 	# should be updated with the *old* setting to that we know what port
@@ -3084,6 +3120,25 @@ if ($tmpl->{'id'} == 0) {
 			&save_domain($d);
 			}
 		}
+	}
+
+# Use * to distinguish inherited sockets from an explicitly empty list.
+my ($old, $new) = map { $_->{'web'} eq "" ? "*" : $_->{'web_fcgisockets'} }
+		      ($oldtmpl, $tmpl);
+if ($old ne $new) {
+	# Update the sites that use this list. Other templates can inherit the
+	# default list. Each shared alias gets its rule from its target.
+	my $changed = 0;
+	foreach my $d (grep { $_->{'web'} && !$_->{'alias_mode'} &&
+			      ($tmpl->{'id'} == 0 ||
+			       $_->{'template'} == $tmpl->{'id'}) }
+			    &list_domains()) {
+		&obtain_lock_web($d);
+		$changed += &save_domain_fcgi_socket_limit($d);
+		&release_lock_web($d);
+		}
+	# Reload once if any virtual host was rewritten.
+	&register_post_action(\&restart_apache) if ($changed);
 	}
 }
 
