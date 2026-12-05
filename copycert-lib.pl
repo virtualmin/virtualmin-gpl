@@ -1139,6 +1139,7 @@ DIRNAME: foreach my $dirname ("listen-on", "listen-on-v6") {
 
 &flush_file_lines();
 &unlock_file(&bind8::make_chroot($bind8::config{'named_conf'}));
+&register_post_action(\&restart_bind);
 }
 
 # update_ssl_certs_on_change(&domain, &old-domain)
