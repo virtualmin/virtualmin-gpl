@@ -26,9 +26,9 @@ if (&webmin_user_api_only() eq 'virtual-server/remote.cgi' &&
 # A master HTTP login cannot invoke terminal-only account management either.
 &is_api_account_command($in{'program'}) &&
 	&api_error($text{'remote_eclionly'});
-# Explain edition limits for enabled API accounts before the grant denial.
+# Some commands require Virtualmin Pro for API accounts.
 if (&is_api_access_user() && !$access{'api_disabled'}) {
-	# Resolve aliases before applying the command's edition restriction.
+	# Check the command behind each alias.
 	my $entry = &get_api_access_command($in{'program'});
 	my $err = $entry && &api_account_pro_message($entry->{'name'});
 	&api_error($err) if ($err);
