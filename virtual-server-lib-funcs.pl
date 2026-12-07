@@ -12656,7 +12656,7 @@ if ($p eq 'web') {
 	if (&get_domain_suexec($d)) {
 		return 'suexec';
 		}
-	elsif ($d->{'fcgiwrap_port'} && &get_domain_fcgiwrap($d)) {
+	elsif (&get_domain_fcgiwrap($d)) {
 		return 'fcgiwrap';
 		}
 	return undef;
@@ -12687,9 +12687,12 @@ if ($p eq 'web') {
 
 	&obtain_lock_web($d);
 	if ($mode ne 'fcgiwrap') {
+		# Release the site's socket when leaving fcgiwrap.
 		&disable_apache_fcgiwrap($d);
 		}
-	if ($mode ne 'suexec') {
+	if (!$mode) {
+		# Turning CGI off also removes suEXEC. fcgiwrap switches it off
+		# only after its socket is ready.
 		&disable_apache_suexec($d);
 		}
 	my $err = undef;
@@ -12699,6 +12702,8 @@ if ($p eq 'web') {
 	elsif ($mode eq 'fcgiwrap') {
 		$err = &enable_apache_fcgiwrap($d);
 		}
+	# Include the site's systemd socket only while fcgiwrap is configured.
+	&save_domain_fcgi_socket_limit($d);
 	&lock_domain($d);
 	if (!$err) {
 		$d->{'last_cgimode'} = $mode;
@@ -16511,11 +16516,9 @@ $d->{'email'} = $parent->{'email'};
 }
 
 # rename_virtual_server(&domain, [new-domain], [new-user], [new-home|"auto"],
-# 		        new-prefix)
-# Updates a virtual server and possibly sub-servers with a new domain name,
-# username and home directory. If any of the parameters are undef, they are
-# left un-changed. Prints progress output, and returns undef on success or
-# an error message on failure.
+#                       [new-prefix])
+# Rename a server and update its sub-servers and aliases. Omitted values keep
+# their current settings. Print progress and return undef or an error message.
 sub rename_virtual_server
 {
 my ($d, $dom, $user, $home, $prefix) = @_;
@@ -16834,7 +16837,9 @@ if (!$oldd{'parent'}) {
 	}
 
 &refresh_webmin_user($d);
-&run_post_actions();
+# Migration cleanup must read the new name and owner from the domain record.
+my $migrating = keys %main::pending_apache_fcgiwrap;
+&run_post_actions() unless ($migrating);
 
 # Save all new domain details
 &$first_print($text{'save_domain'});
@@ -16843,6 +16848,7 @@ for(my $i=0; $i<@doms; $i++) {
 	&unlock_domain($doms[$i]);
 	}
 &$second_print($text{'setup_done'});
+&run_post_actions() if ($migrating);
 
 # Run the after command
 &set_domain_envs($d, "MODIFY_DOMAIN", undef, \%oldd);

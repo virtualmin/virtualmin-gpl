@@ -1,10 +1,9 @@
 <header>Additional FastCGI sockets</header>
 
-With Apache 2.4.46 or later and <tt>mod_proxy_fcgi</tt>, websites using these
-template settings can send FastCGI requests only to the Unix sockets listed
-here and to their own PHP-FPM socket. Requests to any other Unix socket return
-HTTP 503. This includes CGI scripts run through fcgiwrap. FastCGI over TCP is
-not limited. <p>
+With Apache 2.4.46 or later and <tt>mod_proxy_fcgi</tt>, sites can send
+FastCGI requests to their own PHP-FPM and fcgiwrap sockets and to any Unix
+sockets their template allows. Requests to other Unix sockets return HTTP
+503. This setting leaves FastCGI over TCP unrestricted. <p>
 
 When the list changes, existing websites are updated and Apache reloads, so
 removing a path takes that access away again. <p>

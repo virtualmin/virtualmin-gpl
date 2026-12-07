@@ -133,6 +133,19 @@ $extra = '';
 ($http) = sync({ }, $fpm, $with);
 is_deeply(allowed($http->[0]), [ $fpm ], 'removed sockets disappear from the rule');
 
+# The site ID selects the allowed fcgiwrap socket, even with an old or
+# copied path in the domain record.
+my $wrap = '/run/virtualmin-fcgiwrap/1234.sock';
+($http) = sync({ 'fcgiwrap_port' => $wrap }, $fpm);
+is_deeply(allowed($http->[0]), [ $fpm, $wrap ],
+	'own systemd fcgiwrap socket allowed');
+($http) = sync({ 'fcgiwrap_port' => '/var/fcgiwrap/1234.sock/socket' }, $fpm);
+is_deeply(allowed($http->[0]), [ $fpm, $wrap ],
+	'a record that still names the old socket allows only the systemd one');
+($http) = sync({ 'id' => 5678, 'fcgiwrap_port' => $wrap }, $fpm);
+is_deeply(allowed($http->[0]), [ $fpm, '/run/virtualmin-fcgiwrap/5678.sock' ],
+	"another site's socket copied into the record is not allowed");
+
 # Call the save hook directly with the old and new template settings.
 {
 	my @updated;

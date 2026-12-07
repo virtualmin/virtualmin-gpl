@@ -4,7 +4,8 @@ use strict;
 use warnings;
 no warnings qw(once);
 use Test::More;
-use File::Temp qw(tempfile);
+use File::Basename qw(dirname);
+use File::Temp qw(tempfile tempdir);
 
 # Opt in before loading Webmin or reading any service configuration.
 plan skip_all => 'Set VIRTUALMIN_APACHE_CLONE_VM_TEST=1 on a disposable Virtualmin Apache VM'
@@ -74,7 +75,8 @@ foreach my $i (0 .. $#names) {
 cleanup();
 done_testing();
 
-# Create real websites, then exercise configuration and request handling.
+# run_tests()
+# Create and clone a website, then check its configuration and HTTP responses.
 sub run_tests
 {
 $attempted{$names[0]} = 1;
@@ -99,12 +101,65 @@ my $phpfile = virtual_server::public_html_dir($source).'/clone-test.php';
 virtual_server::open_tempfile_as_domain_user($source, 'PHP', ">$phpfile");
 print_tempfile('PHP', '<?php echo "apache-clone-php-ok";');
 virtual_server::close_tempfile_as_domain_user($source, 'PHP');
+my $wrap = virtual_server::supports_fcgiwrap();
+if ($wrap) {
+	# Back up the website with CGI disabled and again with fcgiwrap enabled.
+	my $tmp = tempdir(TMPDIR => 1, CLEANUP => 1);
+	foreach my $mode (qw(disable-cgi enable-fcgiwrap)) {
+		cli('modify-web', '--domain', $names[0], "--$mode");
+		cli('backup-domain', '--domain', $names[0], '--feature', 'web',
+		    '--dest', "$tmp/$mode.tar.gz");
+		}
+	my $socket = domain($names[0])->{'fcgiwrap_port'};
+	ok($socket && -S $socket, 'enabling CGI creates its socket');
+	# A rejected reload leaves new handlers on disk and the old socket
+	# in the domain record. Recreate that state before re-enabling CGI.
+	my $pending = domain($names[0]);
+	my $old = "/var/fcgiwrap/$pending->{'id'}.sock/socket";
+	virtual_server::lock_domain($pending);
+	$pending->{'fcgiwrap_port'} = $old;
+	virtual_server::save_domain($pending);
+	virtual_server::unlock_domain($pending);
+	{
+		# Reject this reload without changing the guest's Apache config.
+		no warnings 'redefine';
+		local *apache::test_config = sub { 'Rejected test configuration' };
+		local $virtual_server::config{'check_apache'} = 1;
+		virtual_server::save_domain_cgi_mode($pending, 'fcgiwrap');
+		ok(!virtual_server::run_post_actions(\&virtual_server::restart_apache),
+			'Apache rejected the reload');
+		is(domain($names[0])->{'fcgiwrap_port'}, $old,
+			'the old socket is recorded until Apache accepts the switch');
+		}
+	# Retry from a new CLI process to check the saved migration state.
+	cli('modify-web', '--domain', $names[0], '--enable-fcgiwrap');
+	is(domain($names[0])->{'fcgiwrap_port'}, $socket,
+		'retrying saves the new socket after a successful reload');
+	my @dir = stat(dirname($socket));
+	ok(@dir && $dir[4] == 0 && !($dir[2] & 0022),
+		'only root can write to the socket directory');
+	# Restore both backups and check the CGI mode and socket on disk.
+	foreach my $mode (qw(disable-cgi enable-fcgiwrap)) {
+		cli('restore-domain', '--domain', $names[0], '--feature', 'web',
+		    '--source', "$tmp/$mode.tar.gz");
+		my $saved = domain($names[0])->{'fcgiwrap_port'} || '';
+		is($saved, $mode eq 'disable-cgi' ? '' : $socket, "restored $mode");
+		is(-S $socket ? 1 : 0, $mode eq 'disable-cgi' ? 0 : 1,
+			"$mode restored the socket state");
+		}
+	# Return the actual Unix username so requests can verify the CGI owner.
+	my $cgi = virtual_server::cgi_bin_dir($source).'/owner.cgi';
+	virtual_server::open_tempfile_as_domain_user($source, 'CGI', ">$cgi");
+	print_tempfile('CGI', "#!/bin/sh\nprintf 'Content-Type: text/plain\\r\\n\\r\\n'\nid -un\n");
+	virtual_server::close_tempfile_as_domain_user($source, 'CGI');
+	virtual_server::set_permissions_as_domain_user($source, 0755, $cgi);
+	}
 $attempted{$names[1]} = 1;
 cli('clone-domain', '--domain', $names[0], '--newdomain', $names[1],
 	'--newuser', $users[1]);
 my $target = domain($names[1]);
 foreach my $d ($source, $target) {
-	subtest "Website $d->{'dom'}" => sub { check_website($d, $fpm); };
+	subtest "Website $d->{'dom'}" => sub { check_website($d, $fpm, $wrap); };
 	}
 
 # Check lock ownership in this process, before exit can release leaked locks.
@@ -143,10 +198,11 @@ subtest 'CLI fails when the source SSL virtual host is missing' => sub {
 	};
 }
 
-# Check both vhosts and request PHP through the actual cloned FPM handler.
+# check_website(&domain, fpm, fcgiwrap)
+# Check both virtual hosts and request scripts for each enabled handler.
 sub check_website
 {
-my ($d, $fpm) = @_;
+my ($d, $fpm, $wrap) = @_;
 ok(virtual_server::check_domain_certificate($d->{'dom'}, $d),
 	'certificate matches the website name');
 foreach my $port ($d->{'web_port'}, $d->{'web_sslport'}) {
@@ -170,6 +226,12 @@ foreach my $proto (qw(http https)) {
 	my ($status, $output) = run_command(@curl, "$url/");
 	is($status, 0, "$proto page request succeeds") or diag($output);
 	like($output, qr/Test Apache clone page/, "$proto serves the copied page");
+	if ($wrap) {
+		# Checking both sites' usernames detects a shared CGI worker.
+		($status, $output) = run_command(@curl, "$url/cgi-bin/owner.cgi");
+		is($status, 0, "$proto CGI request succeeds") or diag($output);
+		is($output, "$d->{'user'}\n", "$proto runs CGI as the site owner");
+		}
 	SKIP: {
 		skip('PHP-FPM is unavailable', 2) unless $fpm;
 		($status, $output) = run_command(@curl, "$url/clone-test.php");
