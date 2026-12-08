@@ -2601,6 +2601,9 @@ if ($apache::all_httpd_modules{'mod_proxy_fcgi'} &&
 		$socket =~ s/\$pool/$pool/g if (defined($pool));
 		unshift(@socks, $socket);
 		}
+	# Derive the path from the site ID. The saved path may still name
+	# an old socket in a directory the site owner can write to.
+	push(@socks, &get_fcgiwrap_socket_file($d)) if ($d->{'fcgiwrap_port'});
 	# A site can select its FastCGI handler in .htaccess. Apache records
 	# the socket path for that request in uds_path.
 	$rule = "\"note('uds_path') != ''";

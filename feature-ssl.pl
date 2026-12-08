@@ -273,6 +273,7 @@ my @certs = &get_all_domain_service_ssl_certs($aliasd);
 }
 
 # modify_ssl(&domain, &olddomain)
+# Update the HTTPS virtual host and certificate after a domain change.
 sub modify_ssl
 {
 my ($d, $oldd) = @_;
@@ -358,6 +359,16 @@ if ($d->{'dom'} ne $oldd->{'dom'}) {
         $rv++;
         &$second_print($text{'setup_done'});
         }
+
+# On rename, the HTTPS host may still use the old socket after HTTP switches.
+if ($virt && $main::pending_apache_fcgiwrap{$d->{'id'}}) {
+	$rv += &recursive_fix_apache_config($vconf, $conf,
+		"proxy:unix:$oldd->{'fcgiwrap_port'}|",
+		"proxy:unix:".&get_fcgiwrap_socket_file($d)."|",
+		[ "SetHandler" ]);
+	&flush_file_lines($virt->{'file'});
+	$rv += &save_domain_fcgi_socket_limit($d);
+	}
 
 # Code after here still works even if SSL virtualhost is missing
 VIRTFAILED:
@@ -801,9 +812,8 @@ else {
 	}
 }
 
-# restore_ssl(&domain, file, &options)
-# Update the SSL virtual server's Apache configuration from a file. Does not
-# change the actual <Virtualhost> lines!
+# restore_ssl(&domain, file, &options, &all-options, home-format, &old-domain)
+# Restore the HTTPS directives and backed-up certificate files.
 sub restore_ssl
 {
 my ($d, $file, $opts, $allopts, $homefmt, $oldd) = @_;
@@ -894,8 +904,13 @@ if ($virt) {
 	# Re-save PHP mode, in case it changed
 	&save_domain_php_mode($d, &get_domain_php_mode($d));
 
-	# Re-save CGI mode from non-SSL domain
-	&save_domain_cgi_mode($d, &get_domain_cgi_mode($d));
+	# Apply the HTTP site's CGI mode to the restored HTTPS host.
+	my $cgierr = &save_domain_cgi_mode($d, &get_domain_cgi_mode($d));
+	if ($cgierr) {
+		# Finish restoring TLS settings and return the CGI failure.
+		&$second_print(&text('restore_ecgimode', $cgierr));
+		$rv = 0;
+		}
 
 	# Add Require all granted directive if this system is Apache 2.4
 	&add_require_all_granted_directives($d, $d->{'web_sslport'});
@@ -918,7 +933,7 @@ if ($virt) {
 		&enable_domain_service_ssl_certs($d);
 		}
 
-	&$second_print($text{'setup_done'});
+	&$second_print($text{'setup_done'}) if ($rv);
 	}
 else {
 	&$second_print($text{'delete_noapache'});
