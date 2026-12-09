@@ -22,6 +22,11 @@ C<modify-domain-bandwidth> permits C<--bw>, C<--bw-disable> and C<--bw-no-disabl
 C<modify-domain-protection> permits C<--protected> and C<--unprotected>.
 C<modify-domain-quotas-reapply> permits C<--apply-all-quotas> to reapply saved
 domain and mailbox quotas. It does not permit changing quota values.
+C<modify-domain-user> permits C<--user>. The new username cannot match an
+existing Unix or Webmin login. C<modify-domain-reseller>,
+C<modify-domain-jail>, C<modify-domain-database-server> and
+C<modify-domain-passfile> permit the reseller, jail, C<--mysql-server> and
+C<--passfile> options.
 
 To make domain protected from deletion and disabling, the C<--protected> flag
 can be used. To remove the protection, use C<--unprotected> flag.
@@ -188,6 +193,10 @@ while(@ARGV > 0) {
 		$user =~ /^[^\t :]+$/ || &usage($text{'setup_euser2'});
 		defined(getpwnam($user)) &&
 			&usage("A user named $user already exists");
+		# Renaming onto an existing Webmin login would overwrite it.
+		&require_acl();
+		&acl::get_user($user) &&
+			&usage("A Webmin user named $user already exists");
 		}
 	elsif ($a eq "--home") {
 		# Dedicated accounts need this option's separate permission.
@@ -1188,8 +1197,9 @@ if (&has_home_quotas() && $applyquotas == 2) {
 		}
 	}
 
-# Update the Webmin user for this domain, or the parent
-&refresh_webmin_user($dom, $old);
+# Refresh permissions after the rename. Keep the old reseller details.
+my $webmin_old = defined($user) ? { %$old, 'user' => $dom->{'user'} } : $old;
+&refresh_webmin_user($dom, $webmin_old);
 
 # If disabling 2fa, update the Webmin user
 if ($no2fa) {

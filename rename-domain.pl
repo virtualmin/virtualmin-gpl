@@ -14,7 +14,8 @@ flags. Alternately, you can set them directly with the C<--new-user>,
 C<--new-home> and C<--new-prefix> flags followed by the settings you want.
 
 API accounts need C<rename-domain-user> in addition to C<rename-domain>
-to use C<--new-user> or C<--auto-user>. This does not allow custom home paths.
+to use C<--new-user> or C<--auto-user>, and C<rename-domain-home> to use
+C<--new-home>. A new username cannot match an existing Unix or Webmin login.
 
 This command can also be used to change the home directory or username for
 a domain without even changing the domain name, just set the C<--new-home>

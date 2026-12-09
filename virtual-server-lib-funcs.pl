@@ -16472,6 +16472,11 @@ elsif ($user) {
         my ($clash) = grep { $_->{'user'} eq $user } &list_all_users();
         $clash && return $text{'rename_euserclash'};
 	}
+if ($user) {
+	# Renaming onto an existing Webmin login would overwrite it.
+	&require_acl();
+	&acl::get_user($user) && return $text{'rename_euserclash'};
+	}
 if ($prefix eq 'auto') {
 	$prefix = &compute_prefix($dom || $d->{'dom'}, $user || $d->{'user'},
 				  $parentdom);

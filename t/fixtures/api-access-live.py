@@ -1405,6 +1405,14 @@ def check_warning_permissions(validation_only=False):
     initial = snapshot()['domain']
     original_user, original_home = initial['user'], initial['home']
     new_user = fixture['user'] + 'owner'
+    # A new username must not take over an existing Webmin login, such as the
+    # fixture administrator, which has no Unix account.
+    allow('modify-domain-user', 'rename-domain-user')
+    for program, flag in (('modify-domain', 'user'), ('rename-domain', 'new-user')):
+        out = api(program, target + [(flag, fixture['admin'])])
+        check('Exit status: 0' not in out and 'already exists' in out and
+              snapshot()['domain']['user'] == original_user,
+              program + ' cannot rename onto an existing Webmin login', out)
     allow('modify-domain-user')
     out = api('modify-domain', target + [('user', new_user)])
     check('Exit status: 0' in out and snapshot()['domain']['user'] == new_user,
