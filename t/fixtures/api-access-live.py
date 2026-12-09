@@ -235,6 +235,7 @@ def check_help(page):
         '': ('API Access', 'no Unix login'),
         '_user': ('Username', 'cannot be changed after creation'),
         '_password': ('API password', 'at least 24 characters'),
+        '_ips': ('Client IP addresses', "Webmin's server-wide IP rules still apply"),
         '_desc': ('Description', 'what this account is used for'),
         '_commands': ('Allowed commands', 'All three modes save a fixed list of permissions'),
         '_scope': ('Existing virtual servers', 'including servers created later by other accounts'),
@@ -722,6 +723,7 @@ def check_account_http():
     fixture['password'] = '--+&=' + secrets.token_urlsafe(32)
     out = api('create-api-account', [('name', fixture['user']),
         ('pass', fixture['password']), ('command', 'list-domains'),
+        ('allow-ip', '127.0.0.1'), ('allow-ip', '2001:DB8::/48'),
         ('domain-mode', 'selected'), ('no-created', ''),
         ('allowed-template', '0'), ('default-template', '0'),
         ('allowed-plan', fixture['allowed_plan']),
@@ -742,6 +744,8 @@ def check_account_http():
     check(result['data'][0]['name'] == fixture['user'] and
           result['data'][0]['values'].get('commands') == ['virtual-server:list-domains'],
           'JSON listing returns the account and its permissions')
+    check(result['data'][0]['values'].get('allowed_ips') == ['127.0.0.1 2001:db8::/48'],
+          'JSON listing includes the saved IPv4 and IPv6 rules')
     result = json.loads(api('list-api-accounts', params + [('name-only', '')], admin=True))
     check(result['data'] == [fixture['user']], 'JSON name-only listing returns names')
     out = api('list-api-accounts', [('name', fixture['user'] + '\n--help')], admin=True)
@@ -775,6 +779,24 @@ def check_account_http():
         ('command-mode', 'all')])
     check('Exit status: 0' not in out and json.loads(helper_call('inspect')) == state,
           'API account cannot widen its own access', out)
+    # Reuse the same credentials and command through each change of IP policy.
+    fixture['id'] = state['api_id']
+    status, page = request('edit_api_access.cgi?user=' + fixture['user'], admin=True)
+    check(status == 200 and '127.0.0.1\n2001:db8::/48' in html.unescape(page),
+          'account form shows saved IP rules', page)
+    save_policy(commands=['list-domains'],
+                overrides={'ip_mode': 'deny', 'deny_ips': '::ffff:127.0.0.0/104'})
+    status, out = request('remote.cgi?program=list-domains')
+    check(status == 403 and 'Access denied for 127.0.0.1' in out,
+          'Webmin denies the account from the mapped IPv4 network', out)
+    code, out = account_cli('modify-api-account', ['--name', fixture['user'],
+                            '--allow-ip', '192.0.2.7'])
+    check(code == 0, 'root replaces the deny list with an allow list', out)
+    status, out = request('remote.cgi?program=list-domains')
+    check(status == 403, 'an unlisted client cannot use the account', out)
+    out = api('modify-api-account', [('name', fixture['user']), ('all-ips', '')], admin=True)
+    check('Exit status: 0' in out and 'Exit status: 0' in api('list-domains'),
+          'the master can clear the account restriction and restore access', out)
     # Deletion over HTTP removes the login.
     out = api('delete-api-account', [('name', fixture['user'])], admin=True)
     check('Exit status: 0' in out and not json.loads(helper_call('inspect'))['account_exists'],

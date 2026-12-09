@@ -155,6 +155,40 @@ unlike(grants($name), qr/create-domain|clone-domain|disable-domain|enable-domain
     'exclude does not grant Pro commands');
 my $gpl_grants = grants($name);
 
+# The login owns the IP list. An omitted option or a rejected edit preserves it.
+{
+    my $rules = '192.0.2.0/32 2001:db8::/48';
+    is(save_cli('modify', { name => $name,
+        allow_ips => ['192.0.2.0', '2001:DB8::/48'] }), '', 'set allowed IPs');
+    is($users{$name}{allow}, $rules, 'a bare IP ending in zero is one host');
+    is(save_cli('modify', { name => $name, desc => 'Restricted' }), '', 'edit description');
+    is($users{$name}{allow}, $rules, 'unrelated edits keep the IP rule');
+    for my $bad ('', '192.0.2.999', '192.0.2.1/33', '2001:db8::/129', '2001:db8:') {
+        my $writes_before = $writes;
+        like(save_cli('modify', { name => $name, deny_ips => [$bad] }),
+            qr/IPv4 or IPv6/, 'reject invalid IP rule');
+        is($writes, $writes_before, 'invalid IP rule writes nothing');
+    }
+    # An existing Webmin login may already use hostname or network shorthand.
+    $users{$name}{allow} = '*.example.test 192.0.2.0';
+    is(save_cli('modify', { name => $name, allow_ips => ['*.example.test', '192.0.2.0'] }),
+        '', 'resave an existing Webmin rule');
+    is($users{$name}{allow}, '*.example.test 192.0.2.0', 'preserve existing rule meanings');
+    is(save_cli('modify', { name => $name,
+        deny_ips => ['::ffff:192.0.2.7', '::FFFF:C000:200/120', '::ffff:192.0.2.0'] }),
+        '', 'switch to deny using IPv4-mapped rules');
+    ok(!$users{$name}{allow} && $users{$name}{deny} eq '192.0.2.7 192.0.2.0/24 192.0.2.0/32',
+        'mapped rules are saved as IPv4 and replace the allow list');
+    is(api_access_ip_list('allow', '::ffff:0.0.0.0/96'), '0.0.0.0/0',
+        'the entire mapped range is IPv4 CIDR zero');
+    my $writes_before = $writes;
+    like(save_cli('modify', { name => $name, deny_ips => ['::ffff:192.0.2.7/95'] }),
+        qr/prefix shorter than \/96/, 'reject a mapped prefix that includes native IPv6');
+    is($writes, $writes_before, 'a rejected mapped rule writes nothing');
+    is(save_cli('modify', { name => $name, all_ips => 1 }), '', 'clear IP restrictions');
+    ok(!$users{$name}{allow} && !$users{$name}{deny}, 'all mode clears both lists');
+}
+
 # All resource kinds retain the same selection, default and error behavior.
 {
     no warnings 'redefine';

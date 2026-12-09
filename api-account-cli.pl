@@ -90,7 +90,7 @@ sub parse_api_account_cli
 my ($action, $args) = @_;
 # Map value options to the fields used when building the saved policy.
 my %values = (name => 'name', desc => 'desc', pass => 'password',
-	passfile => 'passfile',
+	passfile => 'passfile', 'allow-ip' => 'allow_ips', 'deny-ip' => 'deny_ips',
 	command => 'commands', 'command-mode' => 'command_mode',
 	domain => 'domains', 'domain-mode' => 'domain_mode',
 	'allowed-template' => 'templates', 'template-mode' => 'template_mode',
@@ -100,8 +100,8 @@ my %values = (name => 'name', desc => 'desc', pass => 'password',
 my %flags = (enable => ['enabled', 1], disable => ['enabled', 0],
 	created => ['created', 1], 'no-created' => ['created', 0],
 	'pass-stdin' => ['pass_stdin', 1], 'name-only' => ['nameonly', 1],
-	multiline => ['multiline', 1]);
-my %repeated = map { $_ => 1 } qw(commands domains templates plans);
+	multiline => ['multiline', 1], 'all-ips' => ['all_ips', 1]);
+my %repeated = map { $_ => 1 } qw(commands domains templates plans allow_ips deny_ips);
 my %opts;
 # Copy the argument list so parsing does not consume the caller's argv.
 my @args = @$args;
@@ -118,6 +118,9 @@ while (@args) {
 		@args && ($arg eq 'pass' || $args[0] !~ /^--/) ||
 			die "Missing value for --$arg\n";
 		$value = shift(@args);
+		# Blank IP values would disappear when repeated options are joined.
+		die "Missing value for --$arg\n"
+			if (($arg eq 'allow-ip' || $arg eq 'deny-ip') && $value !~ /\S/);
 		}
 	elsif ($flags{$arg}) {
 		# Opposite switches share a key so conflicting settings are rejected.
@@ -151,6 +154,8 @@ while (@args) {
 !($opts{'nameonly'} && $opts{'multiline'}) || die "Choose --name-only or --multiline\n";
 (grep { exists($opts{$_}) } qw(password passfile pass_stdin)) <= 1 ||
 	die "Choose one of --pass, --passfile or --pass-stdin\n";
+(grep { exists($opts{$_}) } qw(allow_ips deny_ips all_ips)) <= 1 ||
+	die "Choose one of --allow-ip, --deny-ip or --all-ips\n";
 if ($opts{'pass_stdin'} && $main::virtualmin_remote_api) {
 	# A remote request cannot supply standard input to the command.
 	die "--pass-stdin requires the command line. Use --pass or --passfile over the remote API.\n";
@@ -202,6 +207,13 @@ foreach my $key (qw(password desc enabled created)) {
 	}
 # Deletion needs the account identity, not a valid command or resource list.
 return \%in if ($action eq 'delete');
+# Each IP option replaces the login's address rule.
+foreach my $mode ('allow', 'deny', 'all') {
+	my $key = $mode.'_ips';
+	next if (!exists($opts->{$key}));
+	$in{'ip_mode'} = $mode;
+	$in{$key} = join(' ', @{$opts->{$key}}) if ($mode ne 'all');
+	}
 if (exists($opts->{'commands'}) || exists($opts->{'command_mode'})) {
 	# A supplied mode uses only the new command list, even when it is empty.
 	$in{'command_mode'} = exists($opts->{'command_mode'}) ? $opts->{'command_mode'} : 'include';
@@ -282,6 +294,8 @@ foreach my $user (@users) {
 		# Include provider keys and resource IDs so policies can be inspected.
 		print "$user->{'name'}\n";
 		print "    Description: $user->{'real'}\n    Status: $status\n";
+		print "    Allowed IPs: $user->{'allow'}\n" if ($user->{'allow'});
+		print "    Denied IPs: $user->{'deny'}\n" if ($user->{'deny'});
 		foreach my $field (qw(id commands domains templates plans template plan created)) {
 			print "    $field: $p->{'api_'.$field}\n";
 			}
@@ -312,6 +326,7 @@ elsif ($action ne 'delete') {
 	# Create and modify share the same permission and password options.
 	print $indent, "[--desc text]\n";
 	print $indent, "[--enable | --disable]\n";
+	print $indent, "[--allow-ip address]* | [--deny-ip address]* | [--all-ips]\n";
 	print $indent, "[--pass password | --passfile path | --pass-stdin]\n";
 	# Keep command and virtual server selection modes independent.
 	print $indent, "[--command name]*\n";

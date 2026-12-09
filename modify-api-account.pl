@@ -24,6 +24,9 @@ Through the remote API, send C<pass> in the POST body or give C<passfile> an
 absolute path. C<--pass-stdin> works only on the command line.
 Use C<--desc ""> to clear the description.
 
+Use C<--allow-ip> or C<--deny-ip> to replace the account's IP list. Repeat the
+option for each address or CIDR network. Use C<--all-ips> to clear the list.
+
 C<--command-mode include> without any C<--command> options removes all command
 permissions.
 

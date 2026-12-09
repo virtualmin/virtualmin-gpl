@@ -23,6 +23,9 @@ absolute path. C<--pass-stdin> works only on the command line.
 
 New accounts start enabled with no command permissions. All virtual servers,
 templates and plans are allowed for any commands you grant.
+Use C<--allow-ip> to accept connections only from listed addresses or networks,
+or C<--deny-ip> to block them. Repeat the option for each address or CIDR network.
+
 Use C<--command> to allow individual commands. C<--command-mode exclude> allows
 every available command and extra permission, except the commands named with
 C<--command> and their extra permissions.

@@ -587,6 +587,45 @@ foreach my $user (@_ ? &acl::get_user($_[0]) : &acl::list_users()) {
 return @rv;
 }
 
+# api_access_ip_list(mode, addresses, [user])
+# Builds a Webmin login's allow or deny list. All mode clears the restriction.
+sub api_access_ip_list
+{
+my ($mode, $addresses, $user) = @_;
+return undef if ($mode eq 'all');
+my @ips = split(' ', $addresses // '');
+@ips && ($mode eq 'allow' || $mode eq 'deny') ||
+	die($text{'apiaccess_eips'}."\n");
+# Existing entries may use Webmin's hostname patterns or network shorthand.
+my %saved = map { $_ => 1 } split(' ', $user ? $user->{$mode} // '' : '');
+require Socket;
+foreach my $ip (@ips) {
+	next if ($saved{$ip});
+	my ($addr, $prefix) = $ip =~ /\A([0-9a-fA-F:.]+)(?:\/([0-9]{1,3}))?\z/;
+	defined($addr) || die($text{'apiaccess_eips'}."\n");
+	my $v6 = $addr =~ /:/;
+	my $packed = Socket::inet_pton($v6 ? Socket::AF_INET6() : Socket::AF_INET(), $addr);
+	defined($packed) && (!defined($prefix) || $prefix <= ($v6 ? 128 : 32)) ||
+		die($text{'apiaccess_eips'}."\n");
+	# MiniServ checks IPv4-mapped clients as IPv4.
+	if ($v6 && $packed =~ /^\0{10}\xff\xff/) {
+		(!defined($prefix) || $prefix >= 96) ||
+			die($text{'apiaccess_eipmapped'}."\n");
+		$addr = Socket::inet_ntoa(substr($packed, 12));
+		$prefix -= 96 if (defined($prefix));
+		$v6 = 0;
+		}
+	# MiniServ uses hexadecimal for IPv6 rules and treats a bare trailing
+	# IPv4 zero as a network. Keep a single address an exact match.
+	$addr = lc($addr);
+	$addr = join(':', map { sprintf('%x', $_) } unpack('n8', $packed))
+		if ($v6 && $addr =~ /\./);
+	$prefix = 32 if (!$v6 && !defined($prefix) && $addr =~ /\.0\z/);
+	$ip = defined($prefix) ? $addr.'/'.int($prefix) : $addr;
+	}
+return join(' ', &unique(@ips));
+}
+
 # save_api_access_accounts(&params-or-builder)
 # Creates, updates or deletes API accounts and returns the affected usernames.
 # Accepts a form hashref or a no-argument callback returning one under the lock.
@@ -659,6 +698,9 @@ eval {
 		}
 	else {
 		# Validate the complete policy before changing any account files.
+		my $ip_mode = $in{'ip_mode'};
+		my $ip_list = defined($ip_mode) ?
+			&api_access_ip_list($ip_mode, $in{$ip_mode.'_ips'}, $user) : undef;
 		%policy = ( 'api_id' => $user ? $user->{'policy'}->{'api_id'} :
 			&acl::generate_random_id(), 'api_disabled' => !$in{'enabled'} ? 1 : 0,
 			'api_created' => $in{'created'} ? 1 : 0 );
@@ -782,6 +824,11 @@ eval {
 		$user->{'pass'} = $hash if (defined($hash));
 		$user->{'modules'} = [ $module_name ];
 		$user->{'nochange'} = 1;
+		if (defined($ip_mode)) {
+			# Omitted options keep the current list. Switching modes replaces it.
+			delete @{$user}{'allow', 'deny'};
+			$user->{$ip_mode} = $ip_list if ($ip_mode ne 'all');
+			}
 		if (exists($in{'desc'})) {
 			# Share Webmin's real-name field. Omitted input preserves it.
 			# Keep the value on one config line. An empty field clears it.

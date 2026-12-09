@@ -45,6 +45,21 @@ print &ui_table_row(&hlink($text{'apiaccess_password'}, 'api_access_password'),
 	&ui_password('password', '', 40, undef, undef, 'autocomplete=new-password') :
 	&ui_opt_textbox('password', undef, 40, $text{'edit_lv'}, $text{'edit_set'},
 		undef, undef, undef, 'autocomplete=new-password', 'password'));
+# Use Webmin's per-login address list. Server-wide proxy settings still apply.
+my $ip_mode = $user->{'allow'} ? 'allow' : $user->{'deny'} ? 'deny' : 'all';
+print &ui_table_row(&hlink($text{'apiaccess_ips'}, 'api_access_ips'),
+	&ui_select_switch('ip_mode', $ip_mode, [
+		{ 'value' => 'all', 'label' => $text{'apiaccess_ip_all'} },
+		map { { 'value' => $_, 'label' => $text{'apiaccess_ip_'.$_},
+			'desc_html' => &ui_textarea($_.'_ips',
+				join("\n", split(' ', $user->{$_})), 3, 40) } }
+			('allow', 'deny') ], { 'class' => 'api_access_ips' }));
+# Show the chosen list directly under the select, at full width and without
+# the default panel frame. Hidden lists must keep their hidden state.
+print &ui_tag('style',
+	'.api_access_ips select { min-width: 0; max-width: 100%; } '.
+	'.api_access_ips div:not([hidden]) { all: unset; justify-self: stretch; } '.
+	'.api_access_ips textarea { width: 100%; box-sizing: border-box; }');
 print &ui_table_end();
 
 # All selection modes save a fixed list of commands and their providers.

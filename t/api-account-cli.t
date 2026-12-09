@@ -144,6 +144,21 @@ foreach my $args (
     eval { parse_api_account_cli('modify', $args) };
     ok($@, 'reject invalid or conflicting options');
 }
+# Recognized IP options may repeat within a list but cannot select two modes.
+foreach my $pair (
+    ['--allow-ip', '192.0.2.1', '--deny-ip', '192.0.2.2'],
+    ['--allow-ip', '192.0.2.1', '--all-ips'],
+    ['--deny-ip', '192.0.2.1', '--all-ips']) {
+    eval { parse_api_account_cli('modify', ['--name', 'billing', @$pair]) };
+    like($@, qr/Choose one of --allow-ip, --deny-ip or --all-ips/,
+        "reject conflicting IP modes @$pair");
+}
+# A blank value in a repeated option must not silently shorten the saved list.
+foreach my $flag (qw(--allow-ip --deny-ip)) {
+    eval { parse_api_account_cli('modify',
+        ['--name', 'billing', $flag, '192.0.2.1', $flag, ' ']) };
+    like($@, qr/Missing value for \Q$flag\E/, "reject a blank $flag");
+}
 # Reject missing passwords, ambiguous resources and forbidden account targets.
 eval { parse_api_account_cli('create', ['--name', 'new-api']) };
 like($@, qr/requires --pass, --passfile or --pass-stdin/, 'creation requires password input');
