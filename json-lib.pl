@@ -240,6 +240,12 @@ if (!$pid) {
 	untie(*STDERR);
 	close(STDERR);
 	open(STDERR, '>&', $fh) || die "Cannot redirect API errors: $!";
+	if ($main::virtualmin_remote_api) {
+		# The HTTP body has already been read. Remote commands get EOF.
+		untie(*STDIN);
+		close(STDIN);
+		open(STDIN, '<', '/dev/null') || die "Cannot redirect API input: $!";
+		}
 	# Rebuild the command environment while retaining the remote caller.
 	&clean_environment();
 	$ENV{'WEBMIN_CONFIG'} = $config_directory;
