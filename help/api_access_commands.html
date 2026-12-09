@@ -6,14 +6,14 @@ that provides it.</p>
 <p>Allow selected commands permits only the checked entries. With nothing checked,
 the account cannot run any commands. Allow all current commands except selected
 permits every available entry except the checked ones. With nothing checked, it
-allows all available entries.</p>
+allows all available entries. Excluding a command also excludes its extra
+permissions.</p>
 
 <p>Allow all current commands permits every available entry, including server-wide
 commands and extra permissions with warnings.</p>
 
-<p>All three modes save the commands allowed when you click Save. New commands and
-extra permissions are not added automatically. When you reopen the account, its
-saved permissions appear under Allow selected commands.</p>
+<p>All three modes save a fixed list of permissions. New commands and extra
+permissions need an explicit grant.</p>
 
 <p>Some commands have several names. Allowing or blocking one applies to all its
 names. If a different module takes over a command, you must allow it again.

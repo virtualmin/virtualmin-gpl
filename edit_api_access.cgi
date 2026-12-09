@@ -184,10 +184,15 @@ foreach my $kind ('template', 'plan') {
 			'options' => [ [ 'selected', $text{'apiaccess_selected'} ],
 				[ 'all', $text{'apiaccess_all'} ] ],
 			'hide' => [ 'all' ] } }));
-	# Give each creation default a separate row below its allowed choices.
+	# Show a placeholder only when the saved default is unavailable.
+	my $default = $p->{'api_'.$kind};
+	if (!grep { $_->[0] eq $default } @options) {
+		$default = '';
+		unshift(@options, [ '', $text{'apiaccess_nodefault'} ]);
+		}
 	print &ui_table_row(&hlink($text{'apiaccess_default'.$kind},
 		'api_access_default'.$kind),
-		&ui_select($kind, $p->{'api_'.$kind}, \@options));
+		&ui_select($kind, $default, \@options));
 	}
 print &ui_hidden_table_end();
 # Deleting an API account leaves its virtual servers in place.

@@ -31,7 +31,7 @@ foreach my $user (sort { $a->{'name'} cmp $b->{'name'} } @users) {
 	my %grants = map { ($_, 1) } split(/\s+/, $p->{'api_commands'});
 	my @allowed = sort { $a->{'name'} cmp $b->{'name'} }
 		grep { $grants{$_->{'key'}} &&
-			!&api_account_pro_message($_->{'name'}) } @catalog;
+			($virtualmin_pro || !$_->{'pro'}) } @catalog;
 	# Leave zero as plain text when no commands can be expanded.
 	my $commands = scalar(@allowed);
 	if (@allowed) {

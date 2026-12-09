@@ -17,10 +17,12 @@ On Virtualmin Pro, allow a billing script to create virtual servers:
 The password must be at least 24 characters long. Use C<--passfile> to read it
 from a file, or C<--pass-stdin> to read it from standard input.
 
-New accounts use the API Access page defaults and have no command permissions.
+New accounts start enabled with no command permissions. All virtual servers,
+templates and plans are allowed for any commands you grant.
 Use C<--command> to allow individual commands. C<--command-mode exclude> allows
-all API commands available in this edition except those named with C<--command>.
-C<--command-mode all> allows all API commands available in this edition.
+every available command and extra permission, except the commands named with
+C<--command> and their extra permissions.
+C<--command-mode all> grants every available command and its extra permissions.
 Commands added later or unlocked by an upgrade to Pro need explicit permission.
 
 C<create-domain>, C<clone-domain>, C<disable-domain> and C<enable-domain> require

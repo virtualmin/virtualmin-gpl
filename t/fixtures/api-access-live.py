@@ -234,14 +234,14 @@ def check_help(page):
         '_user': ('Username', 'cannot be changed after creation'),
         '_password': ('API password', 'at least 24 characters'),
         '_desc': ('Description', 'what this account is used for'),
-        '_commands': ('Allowed commands', 'All three modes save the commands allowed when you click Save'),
+        '_commands': ('Allowed commands', 'All three modes save a fixed list of permissions'),
         '_scope': ('Existing virtual servers', 'including servers created later by other accounts'),
         '_created': ('Automatically include servers this account creates',
                      'marked Automatic'),
         '_templates': ('Allowed templates', 'including ones added later'),
         '_plans': ('Allowed plans', 'no combined resource limit'),
-        '_defaulttemplate': ('Default template', 'requires a default template from Allowed templates'),
-        '_defaultplan': ('Default plan', 'requires a default plan from Allowed plans'),
+        '_defaulttemplate': ('Default template', 'needs an allowed default template'),
+        '_defaultplan': ('Default plan', 'needs an allowed default plan'),
     }
     # Require the expected help links before checking the destination pages.
     links = HelpPage(page).links
@@ -347,6 +347,29 @@ def check_editions():
     state = json.loads(helper_call('inspect'))
     check(state['account_exists'], 'create API account on this edition', page)
     fixture['id'] = state['api_id']
+    for missing in (False, True):
+        if missing:
+            # Disabling can leave defaults empty after their resources are deleted.
+            save_policy(commands=basic, enabled=False, overrides={'template': '', 'plan': ''})
+        status, page = request('edit_api_access.cgi?user=' + fixture['user'], admin=True)
+        defaults = {}
+        for kind, expected in (('template', '0'), ('plan', fixture['allowed_plan'])):
+            field = re.search(r'<select\b[^>]*\bname="' + kind + r'"[^>]*>(.*?)</select>',
+                              page, re.S)
+            options = re.findall(r'<option\s+value="([^"]*)"([^>]*)>', field[1]) if field else []
+            check(status == 200 and options and ('' in dict(options)) == missing,
+                  'default ' + kind + ' offers a placeholder only when unset')
+            defaults[kind] = next((value for value, attrs in options if 'selected' in attrs),
+                                  options[0][0])
+            check(defaults[kind] == ('' if missing else expected),
+                  'form preserves the default ' + kind)
+    # Submit the values the browser selected without editing either default.
+    save_policy(commands=basic, enabled=False,
+                overrides={**defaults, 'desc': 'Edited with no defaults'})
+    state = json.loads(helper_call('inspect'))
+    check(state['description'] == 'Edited with no defaults' and
+          state['api_template'] == '' and state['api_plan'] == '',
+          'editing a disabled account leaves both unset defaults empty', json.dumps(state))
     # Validation errors must identify the failed operation without changing it.
     page = save_policy(commands=basic, password='short')
     check('Failed to save API account' in page and 'at least 24 characters' in page,
@@ -372,8 +395,16 @@ def check_editions():
         page = save_policy(commands=[], command_mode=mode)
         stored = set(json.loads(helper_call('inspect'))['api_commands'].split())
         check(stored == available, mode + ' saves this edition\'s available commands', page)
+    # Excluding a command must also remove the extra permissions it requires.
+    page = save_policy(commands=['modify-domain'], command_mode='exclude')
+    stored = set(json.loads(helper_call('inspect'))['api_commands'].split())
+    omitted = {entry['key'] for entry in info['commands']
+               if entry['key'] == 'virtual-server:modify-domain'
+               or entry.get('parent') == 'virtual-server:modify-domain'}
+    check(stored == available - omitted,
+          'excluding a command removes its extra permissions from the saved form', page)
     save_policy(commands=basic + gated if pro else basic)
-    # Inject inactive grants on GPL to exercise dispatch independently of saves.
+    # Add all Pro grants, including extra permissions. On GPL they are inactive.
     helper_call('seed-pro-grants')
     helper_call('make-pro-alias')
     stored = json.loads(helper_call('inspect'))['api_commands']
@@ -391,7 +422,7 @@ def check_editions():
     out = api('get-command', [('command', 'create-domain')])
     check(('Exit status: 0' in out) == pro, 'get-command reflects edition', out)
     status, page = request('api_access.cgi', admin=True)
-    expected = len(basic) + (len(gated) if pro else 0)
+    expected = len(set(stored.split()) & available)
     row = re.search(r'<tr\b[^>]*>(?:(?!</tr>).)*?' + fixture['user'] +
                     r'.*?</tr>', page, re.S)
     check(row and ('data-order=\"' + str(expected) + '\"' in row[0] or
@@ -1008,9 +1039,10 @@ def check_warning_permissions(validation_only=False):
     """
     import pwd
     # Build the base-command policy from the installed permission catalog.
-    entries = [e for e in json.loads(helper_call('edition-info'))['commands']
-               if e.get('virtual')]
-    parents = sorted({e['parent'].split(':', 1)[1] for e in entries})
+    info = json.loads(helper_call('edition-info'))
+    entries = [e for e in info['commands'] if e.get('virtual')]
+    parents = sorted({e['parent'].split(':', 1)[1] for e in entries
+                      if info['pro'] or not e['pro']})
     basic = parents + ['run-api-command']
     initial = json.loads(helper_call('inspect'))
     if not initial['domain']:
@@ -1026,8 +1058,19 @@ def check_warning_permissions(validation_only=False):
     domain_id = initial['domain']['id']
     target = [('domain', fixture['domain'])]
     snapshot = lambda: json.loads(helper_call('inspect-options'))
-    save_policy(new=not initial['account_exists'], commands=basic, domains=domain_id)
-    fixture['id'] = json.loads(helper_call('inspect'))['api_id']
+    fixture['id'] = initial['api_id'] or ''
+
+    def allow(*grants):
+        """Save the requested grants and check the policy before using it."""
+        commands = basic + list(grants)
+        page = save_policy(new=not fixture['id'], commands=commands, domains=domain_id)
+        state = json.loads(helper_call('inspect'))
+        check(state['account_exists'] and state['api_domains'] == domain_id and
+              set(state['api_commands'].split()) == {'virtual-server:' + n for n in commands},
+              'save warning-test permissions: ' + (', '.join(grants) or 'base commands'), page)
+        fixture['id'] = state['api_id']
+
+    allow()
     check_option_ui(entries)
     # Free the three-user fixture plan's slots after the earlier quota/hash tests.
     for user in ('quotaprobe', 'importprobe'):
@@ -1046,15 +1089,13 @@ def check_warning_permissions(validation_only=False):
         parent = entry['parent'].split(':', 1)[1]
         for flag in entry.get('options', []):
             out = api(parent, target + [(flag[2:], 'fixture-value')])
-            check('API option requires permission ' + entry['name'] in out,
+            expected = ('requires Virtualmin Pro' if entry['pro'] and not info['pro']
+                        else 'API option requires permission ' + entry['name'])
+            check(expected in out,
                   'HTTP denies ungranted option ' + entry['name'] + ' ' + flag, out)
     # A warning is metadata only; it never grants a base command or master role.
     state = json.loads(helper_call('inspect'))
     check(state['noconfig'] == '1', 'new permissions preserve the non-master role')
-
-    def allow(*grants):
-        """allow([grants...]): replace extra grants while retaining base commands."""
-        save_policy(commands=basic + list(grants), domains=domain_id)
 
     # Grant database options without allowing them to become SQL statements.
     out = api('enable-feature', target + [('mysql', '')], admin=True)
@@ -1265,14 +1306,20 @@ def check_warning_permissions(validation_only=False):
 
     # Root hooks are deliberately delegated, without giving a master role.
     hook = task / 'option-hook.py'
-    allow('create-domain-hooks', 'delete-domain-hooks')
-    out = api('create-domain', [('domain', fixture['clone']),
-              ('pass', fixture['domain_password']), ('unix', ''), ('dir', ''),
-              ('webmin', ''), ('web', ''), ('plan', fixture['allowed_plan']),
-              ('template', '0'), ('post-command', 'python3 ' + str(hook) + ' create')])
-    check('Exit status: 0' in out and (task / 'option-hook-create').read_text() == '0',
-          'explicit creation hook executes as root on the disposable guest', out)
-    out = api('delete-domain', [('domain', fixture['clone']),
+    delete_target = fixture['domain']
+    if info['pro']:
+        # Only Pro API accounts can create a new server for this check.
+        allow('create-domain-hooks')
+        out = api('create-domain', [('domain', fixture['clone']),
+                  ('pass', fixture['domain_password']), ('unix', ''), ('dir', ''),
+                  ('webmin', ''), ('web', ''), ('plan', fixture['allowed_plan']),
+                  ('template', '0'), ('post-command', 'python3 ' + str(hook) + ' create')])
+        check('Exit status: 0' in out and (task / 'option-hook-create').read_text() == '0',
+              'explicit creation hook executes as root on the disposable guest', out)
+        delete_target = fixture['clone']
+    # Both editions can delete a server the account already manages.
+    allow('delete-domain-hooks')
+    out = api('delete-domain', [('domain', delete_target),
               ('post-command', 'python3 ' + str(hook) + ' delete')])
     check('Exit status: 0' in out and (task / 'option-hook-delete').read_text() == '0',
           'explicit deletion hook executes as root on the disposable guest', out)

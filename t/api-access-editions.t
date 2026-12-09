@@ -32,7 +32,11 @@ $module_name = 'virtual-server';
 my @gated = qw(create-domain clone-domain disable-domain enable-domain);
 my @free = qw(modify-domain rename-domain create-user list-users list-domains run-api-command);
 @api_access_commands = map { { name => $_, key => "$module_name:$_",
-    scoped => 1, aliases => [ $_, "alias-$_" ] } } (@gated, @free);
+    pro => exists($api_account_pro_features{$_}), scoped => 1,
+    aliases => [ $_, "alias-$_" ] } } (@gated, @free);
+push @api_access_commands, { name => 'create-domain-jail',
+    key => "$module_name:create-domain-jail", parent => "$module_name:create-domain",
+    pro => 1, virtual => 1 };
 $api_access_commands_loaded = 1;
 
 # text(key, [values...]): expand a language key without loading Webmin.
@@ -195,6 +199,43 @@ my $gpl_grants = grants($name);
         is($@, '', 'description edit succeeds');
         is($users{$name}{real}, $case->[1], 'description is normalized as before');
     }
+    # Saved grants for deleted servers or removed commands must not block a
+    # later edit, such as disabling the account. Unknown new values still fail.
+    $policies{$name}{$module_name}{api_domains} = '42 99';
+    $policies{$name}{$module_name}{api_commands} .= " $module_name:removed";
+    is(save_cli('modify', { name => $name, enabled => 0 }), '',
+        'stale saved grants do not block disabling the account');
+    is($policies{$name}{$module_name}{api_disabled}, 1, 'account is disabled');
+    is($policies{$name}{$module_name}{api_domains}, '42',
+        'deleted server is dropped from the saved selection');
+    unlike(grants($name), qr/:removed\b/, 'removed command is dropped');
+    {
+        # Save valid defaults, then simulate those resources being removed.
+        local $virtualmin_pro = 1;
+        my $plan = { id => 99, name => 'Retired plan' };
+        my $template = { id => 99, name => 'Retired template' };
+        {
+            local *list_plans = sub { return ({ id => 1 }, $plan); };
+            local *list_templates = sub { return ({ id => 0 }, $template); };
+            is(save_cli('modify', {name => $name, enabled => 1,
+                plan => 99, template => 99, commands => ['create-domain']}), '',
+                'save an enabled account with valid creation defaults');
+        }
+        like(save_cli('modify', {name => $name, enabled => 1, plan => 1}),
+            qr/\Q$text{apiaccess_edefault}\E/, 'enabling still requires both defaults');
+        is(save_cli('modify', {name => $name, enabled => 0}), '',
+            'deleted defaults do not prevent disabling an account');
+        my $policy = $policies{$name}{$module_name};
+        is_deeply([ @{$policy}{qw(api_disabled api_template api_plan)} ],
+            [ 1, '', '' ], 'disable clears deleted defaults without replacing them');
+        is(save_cli('modify', {name => $name, enabled => 1, plan => 1, template => 0}),
+            '', 'valid replacement defaults allow the account to be enabled again');
+    }
+    eval { save_api_access_accounts({ %$base, domain_mode => 'selected',
+        domains => '42 98' }) };
+    is($@, $text{apiaccess_escope}."\n", 'a new unknown server is rejected');
+    eval { save_api_access_accounts({ %$base, commands => "$module_name:nope" }) };
+    is($@, $text{apiaccess_ecommand}."\n", 'a new unknown command is rejected');
     # Omitted descriptions survive later policy-only edits.
     eval { save_api_access_accounts($base) };
     is($@, '', 'restore the base policy for the edition checks');
@@ -302,11 +343,11 @@ ok(!$users{$name}, 'account is removed');
             is(grants($name), $saved, 'failed edit preserves saved permissions');
             is($writes, $before, 'failed edit writes nothing');
         }
-        my $before = $writes;
-        like(save_cli('modify', { name => $name, command_mode => 'exclude',
-            commands => ['modify-domain'] }), qr/requires modify-domain/,
-            'excluding the parent alone rejects the resolved selection');
-        is($writes, $before, 'invalid exclusion writes nothing');
+        is(save_cli('modify', { name => $name, command_mode => 'exclude',
+            commands => ['modify-domain'] }), '',
+            'excluding a command also excludes its extra permissions');
+        unlike(grants($name), qr/modify-domain/, 'no excluded command or extra permission is granted');
+        like(grants($name), qr/\brename-domain\b/, 'other commands remain granted');
         is(save_cli('modify', { name => $name, command_mode => 'exclude',
             commands => [@parents, @extra] }), '',
             'excluding the parent together with its extra permissions succeeds');

@@ -123,6 +123,7 @@ elsif ($mode eq 'inspect') {
 			} &list_api_access_users()),
 		account_locked => $account && $account->{pass} eq '!' ? 1 : 0,
 		api_commands => $a{api_commands}, api_domains => $a{api_domains},
+		api_template => $a{api_template}, api_plan => $a{api_plan},
 		api_disabled => $a{api_disabled},
 		rpc => $g{rpc}, api_only => $g{api_only},
 		outside_id => $outside ? $outside->{id} : undef,

@@ -648,23 +648,29 @@ eval {
 		# Validate command keys before applying the selection mode.
 		@catalog = &list_api_access_commands();
 		%known = map { $_->{'key'} => $_ } @catalog;
-		@chosen = split(/\s+/, $in{'commands'});
+		# Drop saved grants for commands that no longer exist, so other edits
+		# still work. A newly submitted unknown key is still rejected.
+		my %previous = $user ? map { $_ => 1 }
+			split(/\s+/, $user->{'policy'}->{'api_commands'}) : ( );
+		@chosen = grep { $known{$_} || !$previous{$_} }
+			split(/\s+/, $in{'commands'});
 		foreach my $key (@chosen) {
 			$known{$key} || die($text{'apiaccess_ecommand'}."\n");
 			}
 		$in{'command_mode'} =~ /^(include|exclude|all)$/ ||
 			die($text{'apiaccess_ecommand'}."\n");
-		# Broad selection modes include only commands available in this edition.
-		my @available = grep {
-			!&api_account_pro_message($known{$_}->{'name'}) } sort keys %known;
+		# On GPL, broad selections leave out commands that require Pro.
+		my @available = grep { $virtualmin_pro || !$known{$_}->{'pro'} }
+			sort keys %known;
 		if ($in{'command_mode'} eq 'all') {
 			# Store a fixed list; upgrading later does not expand this grant.
 			@chosen = @available;
 			}
 		elsif ($in{'command_mode'} eq 'exclude') {
-			# Resolve exclusions now; future commands are never implicitly allowed.
+			# Excluding a command also excludes its extra permissions.
 			my %excluded = map { $_ => 1 } @chosen;
-			@chosen = grep { !$excluded{$_} } @available;
+			@chosen = grep { !$excluded{$_} &&
+				!$excluded{$known{$_}->{'parent'} // ''} } @available;
 			}
 		# Extra permissions need their parent in the resolved command selection.
 		my %chosen = map { $_ => 1 } @chosen;
@@ -676,18 +682,17 @@ eval {
 					$known{$parent}->{'name'})."\n";
 				}
 			}
-		# Include mode may resubmit existing Pro grants on GPL.
-		# All/exclude replace them with this edition's commands.
-		my %previous = $user ? map { $_ => 1 }
-			split(/\s+/, $user->{'policy'}->{'api_commands'}) : ( );
+		# Keep saved Pro grants in include mode after a downgrade to GPL.
 		foreach my $key (@chosen) {
-			# Only a newly added grant must pass the current edition check.
+			# Check the parent command's Pro requirement for new grants.
 			next if ($previous{$key});
-			my $err = &api_account_pro_message($known{$key}->{'name'});
+			my $entry = $known{$key};
+			my $base = $entry->{'parent'} ? $known{$entry->{'parent'}} : $entry;
+			my $err = &api_account_pro_message($base->{'name'});
 			die $err."\n" if ($err);
 			}
 		$policy{'api_commands'} = join(' ', &unique(@chosen));
-		# All includes future resources; selected IDs must still exist.
+		# All mode includes resources added later.
 		foreach my $kind ('domain', 'template', 'plan') {
 			$in{$kind.'_mode'} =~ /^(all|selected)$/ ||
 				die($text{'apiaccess_escope'}."\n");
@@ -695,23 +700,34 @@ eval {
 			my %ids = map { $_->{'id'} => 1 } @items;
 			my @ids = split(/\s+/, $in{$kind.'s'});
 			if ($in{$kind.'_mode'} eq 'selected') {
-				# Reject missing or deleted resources.
+				# Drop saved IDs for deleted resources.
+				# Reject new unknown IDs.
+				my %saved = $user ? map { $_ => 1 }
+					split(/\s+/, $user->{'policy'}->{"api_${kind}s"}) : ( );
+				@ids = grep { $ids{$_} || !$saved{$_} } @ids;
 				(grep { !$ids{$_} } @ids) && die($text{'apiaccess_escope'}."\n");
 				}
 			$policy{"api_${kind}s"} = $in{$kind.'_mode'} eq 'all' ? '*' : join(' ', @ids);
 			# Only templates and plans have creation defaults to validate.
 			next if ($kind eq 'domain');
-			$policy{'api_'.$kind} = $in{$kind};
-			if ($in{$kind} ne '') {
+			my $default = $in{$kind};
+			if ($user && $default ne '' && !$ids{$default} &&
+			    $default eq $user->{'policy'}->{'api_'.$kind}) {
+				# Clear a deleted saved default without selecting a replacement.
+				$default = '';
+				}
+			$policy{'api_'.$kind} = $default;
+			if ($default ne '') {
 				# Defaults must be allowed; template ID 0 is valid.
-				$ids{$in{$kind}} && &api_access_contains(
-					$policy{"api_${kind}s"}, $in{$kind}) ||
+				$ids{$default} && &api_access_contains(
+					$policy{"api_${kind}s"}, $default) ||
 					die($text{'apiaccess_edefault'}."\n");
 				}
 			}
-		if (grep { $known{$_}->{'name'} eq 'create-domain' }
-		    split(/\s+/, $policy{'api_commands'})) {
-			# Creation needs defaults for requests that omit these options.
+		if (!$policy{'api_disabled'} &&
+		    grep { $known{$_}->{'name'} eq 'create-domain' } @chosen) {
+			# Enabled accounts with create-domain need a default
+			# plan and template.
 			$policy{'api_template'} ne '' && $policy{'api_plan'} ne '' ||
 				die($text{'apiaccess_edefault'}."\n");
 			}
