@@ -105,11 +105,13 @@ configuration and original running state.
 | --- | --- |
 | `compile.t` | Every discovered `.pl` and `.cgi` parses cleanly with `perl -c`. It catches syntax and compile-time module-loading breakage without running normal script bodies. |
 | `dns-cloud-migration-vm.t` | Explicit DNS migration destinations override templates and alias targets, preserve records, and restore the original provider after a setup failure. Requires a disposable Virtualmin Pro host. |
-| `apache-clone-locks.t` | Apache cloning keeps parsed directives under a web lock, preserves them across nested SSL updates, and releases locks when either virtual host is missing. |
+| `apache-clone-locks.t` | Checks Apache lock handling during cloning, including nested SSL updates, missing virtual hosts and setup of the clone's fcgiwrap worker. |
 | `ssl-hostnames.t` | SSL hostname selection uses known DNS records without resolver lookups, preserves fallback for other names, and excludes unconditional redirects. Runs without networking. |
 | `letsencrypt-renewal.t` | Tests lifetime-based ACME renewal windows and the hidden global maximum, including invalid and unset values. |
 | `whois-collection.t` | Tests exact, wildcard, exception, private and IDN suffix rules. Confirms that WHOIS requests run without domain locks and preserve concurrent changes. |
-| `apache-clone-vm.t` | Real Apache directive preservation, missing-vhost lock cleanup, document roots, and PHP-FPM requests during cloning. Requires an explicit opt-in on a disposable Virtualmin Apache VM. |
+| `apache-clone-vm.t` | Checks cloned Apache directives, locks, document roots and PHP-FPM requests. With fcgiwrap, also checks website-only restores, retry after a rejected reload and CGI ownership on both sites. Opt in on a disposable Virtualmin Apache VM. |
+| `fcgi-socket-limit.t` | Checks which template, PHP-FPM and fcgiwrap sockets the HTTP and HTTPS rules allow, including FPM pool name expansion and reloads after template changes. Uses in-memory virtual hosts. |
+| `fcgiwrap-systemd.t` | Checks unit contents, Apache and Nginx socket ownership, startup and shutdown order, error handling and socket status. Renders units with Webmin's systemd module, so it needs the Webmin source tree. Uses temporary files and simulated systemd calls. |
 | `post-actions.t` | Post-action status reporting, callback compatibility, filtering and deduplication, plus Apache backend errors and restart lock cleanup. Runs without host changes. |
 | `clone-post-actions-vm.t` | Clone exit status after hook, Apache configuration, reload command and post-action failures. Checks a successful HTTP clone and fixture cleanup on an explicitly opted-in disposable Apache VM. |
 | `clone-domain-exit.t` | Feature, plugin, post-action and after-clone command failures reach the CLI exit status. Covers empty, successful and partially failed database clones, legacy return values, and cleanup. Runs with in-memory fixtures and no host changes. |

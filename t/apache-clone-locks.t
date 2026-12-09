@@ -12,11 +12,11 @@ foreach my $feature (qw(web ssl)) {
 		or die "Failed to load feature-$feature.pl: $@ $!";
 	}
 
-# Exercise the real clone and counted-lock functions against an Apache cache
-# that replaces its parsed objects whenever a new outer lock is acquired.
+# run_clone(feature, [missing-vhost], [cgi-mode], [cgi-error])
+# Rebuild the Apache cache on each outer lock to catch stale directive edits.
 sub run_clone
 {
-my ($feature, $missing) = @_;
+my ($feature, $missing, $cgimode, $cgierr) = @_;
 my $source = { 'id' => 1, 'dom' => 'source.test', 'web_port' => 80,
 	      'web_sslport' => 443 };
 my $target = { 'id' => 2, 'dom' => 'target.test', 'web_port' => 80,
@@ -24,6 +24,7 @@ my $target = { 'id' => 2, 'dom' => 'target.test', 'web_port' => 80,
 	      'ssl_cert' => '/target.cert', 'ssl_key' => '/target.key',
 	      'ssl_combined' => '/target.combined' };
 my (@cache, %locked, @unlocked_reads, @stale_writes, @unlocked_writes);
+my @cgisaves;
 my ($flushes, $nested_updates, $writes) = (0, 0, 0);
 my $mainfile = '/apache/httpd.conf';
 my $result;
@@ -101,10 +102,19 @@ my $result;
 	local *main::apache_combined_cert = sub { return 1; };
 	local *main::ssl_needs_apache_restart = sub { return 0; };
 	local *main::register_post_action = sub { };
+	local *main::text = sub { return $_[1]; };
+
+	# Record which site gets the socket and whether its Apache lock is held.
+	local *main::get_domain_cgi_mode = sub { return $cgimode; };
+	local *main::save_domain_cgi_mode = sub {
+		push(@cgisaves, [ $_[0]->{'dom'}, $_[1],
+				  $locked{$mainfile} ? 1 : 0 ]);
+		return $cgierr;
+		};
 
 	$result = $feature eq 'web' ? &clone_web($target, $source)
 				  : &clone_ssl($target, $source);
-	is($result, $missing ? 0 : 1, 'returns the expected clone result');
+	is($result, $missing || $cgierr ? 0 : 1, 'returns the expected clone result');
 	is_deeply(\@unlocked_reads, [], 'all vhost lookups occur while locked');
 	is_deeply(\%locked, {}, 'no file locks remain after returning');
 	is_deeply([ grep { $_ } values %main::got_lock_web_file ], [],
@@ -112,6 +122,12 @@ my $result;
 	is_deeply(\@unlocked_writes, [], 'all Apache edits occur while locked');
 	is_deeply(\@stale_writes, [], 'all Apache edits use the current parse');
 	ok($writes, 'the successful clone edited Apache directives') if (!$missing);
+	if (!$missing && $feature eq 'web') {
+		# Only an fcgiwrap source needs a new worker for the clone.
+		is_deeply(\@cgisaves,
+			$cgimode ? [ [ 'target.test', 'fcgiwrap', 1 ] ] : [ ],
+			'the clone gets its own server only for fcgiwrap');
+		}
 	if (!$missing && $feature eq 'ssl') {
 		is($nested_updates, 1, 'the invalid SSL link was repaired');
 		is($flushes, 1, 'nested SSL updates preserve the outer parse');
@@ -130,5 +146,11 @@ foreach my $feature (qw(web ssl)) {
 		&run_clone($feature, undef);
 		};
 	}
+subtest "web clone of a fcgiwrap site gets its own server" => sub {
+	&run_clone('web', undef, 'fcgiwrap');
+	};
+subtest "web clone reports failure when its own socket cannot start" => sub {
+	&run_clone('web', undef, 'fcgiwrap', 'Cannot start socket');
+	};
 
 done_testing();

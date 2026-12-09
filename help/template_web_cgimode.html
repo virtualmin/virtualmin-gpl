@@ -1,15 +1,19 @@
 <header>CGI script execution mode</header>
 
-This option determines if and how CGI scripts are executed by default for
-new virtual servers. The possible options are:
+Sets how virtual servers created with this template run CGI scripts.
+Changing it does not affect existing virtual servers. <p>
 
-<ul>
-<li><b>CGI scripts disabled</b> - scripts cannot be run at all.
+Both modes run scripts as the site owner. With fcgiwrap, systemd starts a
+worker for the site on its first CGI request. With suEXEC, Apache runs each
+script through its <tt>suexec</tt> wrapper. fcgiwrap needs the
+<tt>fcgiwrap</tt> program and systemd. suEXEC needs Apache's suexec support,
+so Nginx offers only fcgiwrap. When CGI is disabled, new virtual servers
+cannot run CGI scripts. <p>
 
-<li><b>FCGIwrap server</b> - scripts are run via a background server, one per domain.
-
-<li><b>suEXEC</b> - scripts are launched via the Apache <tt>suexec</tt> wrapper. Note
-that this option might not be accessible on all systems.
-</ul>
+By default, fcgiwrap runs one process per site and sends script errors to
+the web server's error log. To change the process count or startup options
+for all sites, set <tt>DAEMON_PROCS</tt> or <tt>DAEMON_OPTS</tt> in
+<tt>/etc/webmin/virtual-server/fcgiwrap</tt>. A site's worker reads this
+file when it starts, such as after a reboot. <p>
 
 <footer>

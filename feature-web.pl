@@ -224,6 +224,9 @@ else {
 	&setup_apache_logs($d, $log, $elog);
 	&link_apache_logs($d, $log, $elog);
 	$d->{'alias_mode'} = 0;
+
+	# New sites need the socket rule even when the template skips PHP setup.
+	&save_domain_fcgi_socket_limit($d);
 	}
 &$second_print($text{'setup_done'});
 
@@ -498,6 +501,17 @@ if ($mode eq "fpm") {
 	&save_domain_php_mode($d, $mode);
 	}
 
+# Run the clone's CGI scripts as its own user.
+if (&get_domain_cgi_mode($oldd) eq 'fcgiwrap') {
+	my $err = &save_domain_cgi_mode($d, 'fcgiwrap');
+	if ($err) {
+		# A clone with no working CGI socket is incomplete.
+		&release_lock_web($d);
+		&$second_print(&text('setup_efcgiwrap', $err));
+		return 0;
+		}
+	}
+
 # Update session dir and upload path in php.ini files
 my @fixes = (
 	[ "session.save_path", $oldd->{'home'}, $d->{'home'}, 1 ],
@@ -527,7 +541,14 @@ my $vconf = $virt->{'members'};
 # Fix home dir
 &modify_web_home_directory($d, $oldd, $virt, $vconf, $conf);
 
-# Fix generated handler paths that contain the domain ID
+# Map an old socket path to the clone's systemd socket in both virtual hosts.
+if ($oldd->{'fcgiwrap_port'} eq "/var/fcgiwrap/$oldd->{'id'}.sock/socket") {
+	&recursive_fix_apache_config($vconf, $conf,
+		"proxy:unix:$oldd->{'fcgiwrap_port'}|",
+		"proxy:unix:".&get_fcgiwrap_socket_file($d)."|",
+		[ "SetHandler" ]);
+	}
+# Replace the source's ID with the clone's in other generated handler paths.
 &recursive_fix_apache_config(
 	$vconf, $conf, $oldd->{'id'}, $d->{'id'},
 	[ "SetHandler" ]);
@@ -551,6 +572,9 @@ if (@newsa) {
 	&apache::save_directive("ServerAlias", \@newsa, $vconf, $conf);
 	&flush_file_lines($virt->{'file'});
 	}
+
+# Replace the source site's socket rule with one for the clone.
+&save_domain_fcgi_socket_limit($d);
 }
 
 # is_empty(&lref|file)
@@ -575,8 +599,7 @@ return 1;
 }
 
 # modify_web(&domain, &olddomain, [&alias, &oldalias])
-# If this server has changed from name-based to IP-based hosting, update
-# the Apache configuration
+# Update the domain's Apache virtual hosts after its settings change.
 sub modify_web
 {
 my ($d, $oldd, $alias, $oldalias) = @_;
@@ -789,11 +812,27 @@ else {
 		&link_apache_logs($d);
 		&$second_print($text{'setup_done'});
 		}
-	if (($d->{'user'} ne $oldd->{'user'} ||
-	     $d->{'dom'} ne $oldd->{'dom'}) && $d->{'fcgiwrap_port'}) {
-		# Re-setup the fcgiwrap server
-		&delete_fcgiwrap_server($oldd);
-		&setup_fcgiwrap_server($d);
+	my $template_changed = $d->{'template'} ne $oldd->{'template'};
+	# Refresh the site's worker and handler when their settings may change.
+	if ($d->{'fcgiwrap_port'} &&
+	    ($d->{'user'} ne $oldd->{'user'} ||
+	     $d->{'ugroup'} ne $oldd->{'ugroup'} ||
+	     $d->{'dom'} ne $oldd->{'dom'} ||
+	     $template_changed)) {
+		# Remember the old unit's name in case setup or reload fails.
+		if ($d->{'dom'} ne $oldd->{'dom'} && $d->{'fcgiwrap_port'} eq
+		    "/var/fcgiwrap/$d->{'id'}.sock/socket") {
+			$d->{'fcgiwrap_legacy_dom'} ||= $oldd->{'dom'};
+			}
+		my $err = &enable_apache_fcgiwrap($d, $oldd->{'fcgiwrap_port'});
+		if ($err) {
+			# Continue the domain update after reporting the error.
+			&$second_print(&text('setup_efcgiwrap', $err));
+			}
+		}
+	if ($template_changed || $main::pending_apache_fcgiwrap{$d->{'id'}}) {
+		# Keep the virtual host's allowed sockets in sync.
+		$rv += &save_domain_fcgi_socket_limit($d);
 		}
 
 	# If any other rename step fails becuase no <virtualhost> was found,
@@ -822,7 +861,7 @@ return $rv;
 }
 
 # validate_web(&domain)
-# Returns an error message if no Apache virtual host exists
+# Return an error for a missing or misconfigured website or script handler.
 sub validate_web
 {
 my ($d) = @_;
@@ -937,14 +976,14 @@ else {
 		return $text{'validate_ewebphpsuexec'};
 		}
 
-	# If using fcgiwrap, make sure the server is running
+	# The worker starts on demand, so validate its listening socket.
 	if ($has_fcgiwrap) {
 		my $st = &get_fcgiwrap_status($d);
 		if ($st == 0) {
-			return $text{'validate_efcgiwrapinit'};
+			return $text{'validate_efcgiwrapunit'};
 			}
 		elsif ($st == 1) {
-			return $text{'validate_efcgiwraprun'};
+			return $text{'validate_efcgiwrapsocket'};
 			}
 		}
 
@@ -1260,7 +1299,7 @@ return 0;
 }
 
 # restart_apache([restart])
-# Tell Apache to re-read its config file
+# Apply the Apache configuration. Retire old CGI workers after success.
 sub restart_apache
 {
 my ($restart) = @_;
@@ -1270,8 +1309,9 @@ if ($restart && $apache::httpd_modules{'core'} >= 2.2) {
 	$restart = 0;
 	}
 &$first_print($restart ? $text{'setup_webpid2'} : $text{'setup_webpid'});
-if ($config{'check_apache'}) {
-	# Do a config check first
+if ($config{'check_apache'} || %main::pending_apache_fcgiwrap) {
+	# Test the config first. Always do so while a site waits to leave an
+	# old socket.
 	my $err = &apache::test_config();
 	if ($err) {
 		&$second_print(&text('setup_webfailed', "<pre>$err</pre>"));
@@ -1316,6 +1356,22 @@ if (defined($err)) {
 	&$second_print(&text('setup_postfailure', $err));
 	return 0;
 	}
+
+# Apache accepted the handlers. Recheck each site under its domain lock.
+foreach my $pending (values %main::pending_apache_fcgiwrap) {
+	my $d = &get_lock_domain($pending);
+	if ($d && $d->{'fcgiwrap_port'} eq
+		  "/var/fcgiwrap/$d->{'id'}.sock/socket") {
+		# Save the new path before removing the worker it replaces.
+		my $old = { %$d };
+		$d->{'fcgiwrap_port'} = &get_fcgiwrap_socket_file($d);
+		delete($d->{'fcgiwrap_legacy_dom'});
+		&delete_legacy_fcgiwrap_server($old) if (&save_domain($d));
+		}
+	&unlock_domain($pending);
+	}
+rmdir("/var/fcgiwrap") if (%main::pending_apache_fcgiwrap);
+%main::pending_apache_fcgiwrap = ( );
 &$second_print($text{'setup_done'});
 return 1;
 }
@@ -1619,8 +1675,7 @@ else {
 }
 
 # restore_web(&domain, file, &options, &all-options, home-format, &olddomain)
-# Update the virtual server's Apache configuration from a file. Does not
-# change the actual <Virtualhost> lines!
+# Restore the site's Apache directives inside its existing virtual host.
 sub restore_web
 {
 my ($d, $file, $opts, $allopts, $homefmt, $oldd) = @_;
@@ -1647,7 +1702,7 @@ if ($d->{'alias'} && $d->{'alias_mode'}) {
 	}
 &$first_print($text{'restore_apachecp'});
 &obtain_lock_web($d);
-my $rv;
+my $rv = 1;
 my ($virt, $vconf, $conf) = &get_apache_virtual($d->{'dom'}, $d->{'web_port'});
 my $tmpl = &get_template($d->{'template'});
 if ($virt) {
@@ -1776,13 +1831,18 @@ if ($virt) {
 		&fix_php_extension_dir($d);
 		}
 
-	# Fix unsupported CGI execution mode
+	# Read the CGI mode from the restored virtual host.
 	my $oldmode = &get_domain_cgi_mode($d);
-	my @cgimodes = &has_cgi_support();
-	if ($oldmode && &indexof($oldmodes, @cgimodes) < 0) {
-		my $newmode = @cgimodes ? $cgimodes[0] : undef;
+	my @cgimodes = &has_cgi_support($d);
+	my $supported = &indexof($oldmode, @cgimodes) >= 0;
+	if ($d->{'fcgiwrap_port'} ||
+	    ($oldmode && (!$supported || $oldmode eq 'fcgiwrap'))) {
+		# Restore or remove the site's socket. Fall back to the first
+		# available mode if this host cannot run the restored mode.
+		my $newmode = $oldmode && !$supported ? $cgimodes[0] : $oldmode;
 		if ($newmode) {
-			&$first_print(&text('restore_cgimode',
+			&$first_print(&text($supported ? 'setup_cgimode'
+						       : 'restore_cgimode',
 				$text{'tmpl_web_cgimode'.$newmode}));
 			}
 		else {
@@ -1790,7 +1850,9 @@ if ($virt) {
 			}
 		my $err = &save_domain_cgi_mode($d, $newmode);
 		if ($err) {
+			# Keep restoring the site after reporting the CGI error.
 			&$second_print(&text('restore_ecgimode', $err));
+			$rv = 0;
 			}
 		else {
 			&$second_print($text{'setup_done'});
@@ -1865,8 +1927,10 @@ if ($virt) {
 			}
 		}
 
+	# An alias with its own virtual host skips the PHP setup above.
+	# Restore its socket rule here.
+	&save_domain_fcgi_socket_limit($d) if ($d->{'alias'});
 	&register_post_action(\&restart_apache);
-	$rv = 1;
 	}
 else {
 	&$second_print($text{'delete_noapache'});
@@ -2601,7 +2665,8 @@ my $hr;
 my @cgimodes = &has_cgi_support();
 if ($config{'web'}) {
 	# Work out fields to disable when Apache is in default mode
-	my @webfields = ( "web", "web_ssl", "user_def",
+	my @webfields = ( "web", "web_ssl", "web_fcgisockets",
+			     "web_fcgisocketowners", "user_def",
 			     "html_dir", "html_dir_def", "html_perms",
 			     "web_port", "web_sslport",
 			     "web_ssi", "web_ssi_suffix",
@@ -2632,6 +2697,19 @@ if ($config{'web'}) {
 		&ui_textarea("web_ssl",
 			     join("\n", split(/\t/, $tmpl->{'web_ssl'})),
 			     5, 60));
+
+	# Templates store paths separated by tabs. Show one path per line, with
+	# the trust setting for domain-owned directories below the list.
+	print &ui_table_row(
+		&hlink($text{'tmpl_webfcgisockets'}, "template_webfcgisockets"),
+		&ui_textarea("web_fcgisockets",
+			join("\n", split(/\t/, $tmpl->{'web_fcgisockets'})),
+			3, 60)."<br>\n".
+		&ui_toggle({ 'name' => 'web_fcgisocketowners',
+			     'checked' =>
+				$tmpl->{'web_fcgisocketowners'} eq '1',
+			     'state' => 'danger',
+			     'label' => $text{'tmpl_webfcgisocketowners'} }));
 
 	# Input for Apache user to add to domain's group
 	print &ui_table_row(&hlink($text{'newweb_user'}, "template_user_def"),
@@ -2897,6 +2975,14 @@ if ($config{'web'}) {
 		&error($err) if ($err);
 		$in{'web_ssl'} =~ s/\r?\n/\t/g;
 		$tmpl->{'web_ssl'} = $in{'web_ssl'};
+
+		# Store the socket list only if every path is valid.
+		my $sockets = $in{'web_fcgisockets'};
+		my $owners = $in{'web_fcgisocketowners'} eq '1' ? 1 : 0;
+		$err = &parse_fcgi_socket_paths(\$sockets, $owners);
+		&error($err) if ($err);
+		$tmpl->{'web_fcgisockets'} = $sockets;
+		$tmpl->{'web_fcgisocketowners'} = $owners;
 		if ($in{'html_dir_def'}) {
 			delete($tmpl->{'web_html_dir'});
 			}
@@ -3070,10 +3156,11 @@ $tmpl->{'web_redirects'} = join("\t", map { join(" ", @$_) } @redirs);
 $tmpl->{'web_sslredirect'} = $in{'sslredirect'};
 }
 
-# postsave_template_web(&template)
+# postsave_template_web(&template, &old-template)
 # Called after a template is saved
 sub postsave_template_web
 {
+my ($tmpl, $oldtmpl) = @_;
 if ($tmpl->{'id'} == 0) {
 	# If the web or SSL ports were changed, all existing virtual hosts
 	# should be updated with the *old* setting to that we know what port
@@ -3084,6 +3171,25 @@ if ($tmpl->{'id'} == 0) {
 			&save_domain($d);
 			}
 		}
+	}
+
+# Use * to distinguish inherited sockets from an explicitly empty list.
+my ($old, $new) = map { $_->{'web'} eq "" ? "*" : $_->{'web_fcgisockets'} }
+		      ($oldtmpl, $tmpl);
+if ($old ne $new) {
+	# Update the sites that use this list. Other templates can inherit the
+	# default list. Each shared alias gets its rule from its target.
+	my $changed = 0;
+	foreach my $d (grep { $_->{'web'} && !$_->{'alias_mode'} &&
+			      ($tmpl->{'id'} == 0 ||
+			       $_->{'template'} == $tmpl->{'id'}) }
+			    &list_domains()) {
+		&obtain_lock_web($d);
+		$changed += &save_domain_fcgi_socket_limit($d);
+		&release_lock_web($d);
+		}
+	# Reload once if any virtual host was rewritten.
+	&register_post_action(\&restart_apache) if ($changed);
 	}
 }
 
@@ -4107,7 +4213,7 @@ return 1;
 # Returns 1 if fcgiwrap is supported by Apache on this system
 sub supports_fcgiwrap
 {
-return 0 if (!&has_command("fcgiwrap"));
+return 0 if (!&has_command("fcgiwrap") || !&foreign_installed("systemd"));
 &require_apache();
 if ($apache::site{'fullversion'}) {
 	return &compare_versions($apache::site{'fullversion'}, "2.4.26") >= 0;
@@ -5311,189 +5417,252 @@ my @dirs = &apache::find_directive_struct("Directory", $vconf);
 my $cgid = &cgi_bin_dir($d);
 my ($dir) = grep { $_->{'words'}->[0] eq $cgid } @dirs;
 return 0 if (!$dir);
-my @sh = &apache::find_directive("SetHandler", $dir->{'members'});
-return @sh ? 1 : 0;
+return &fcgiwrap_handler_socket($dir) ? 1 : 0;
 }
 
-# setup_fcgiwrap_server(&domain)
-# Starts up a fcgiwrap process running as the domain user, and enables it
-# at boot time. Returns an OK flag and the port number selected to listen on.
+# fcgiwrap_handler_socket(&directory)
+# Return the socket from a Virtualmin CGI handler, including older backups.
+sub fcgiwrap_handler_socket
+{
+my ($dir) = @_;
+my $handler = &apache::find_directive("SetHandler", $dir->{'members'}, 1);
+my ($socket) = $handler =~
+	m{^proxy:unix:(/var/fcgiwrap/\d+\.sock/socket|/run/virtualmin-fcgiwrap/\d+\.sock)\|fcgi://localhost$};
+return $socket;
+}
+
+# setup_fcgiwrap_server(&domain, [web-server-user])
+# Enable the site's socket. Its owner defaults to the Apache user.
+# Return (1, socket path) on success, or (0, error message) on failure.
 sub setup_fcgiwrap_server
 {
-my ($d) =  @_;
-
-# Work out socket file for fcgiwrap
-my $socketdir = "/var/fcgiwrap";
-if (!-d $socketdir) {
-	&make_dir($socketdir, 0777);
-	}
-my $domdir = "$socketdir/$d->{'id'}.sock";
-if (!-d $domdir) {
-	&make_dir($domdir, 0770);
-	}
-my $user = &get_apache_user();
-&set_ownership_permissions($user, $d->{'gid'}, undef, $domdir);
-my $port = "$domdir/socket";
-
-# Get the command
-my ($cmd, $log, $pidfile) = &get_fcgiwrap_server_command($d, $port);
+my ($d, $webuser) = @_;
+my $cmd = &has_command("fcgiwrap");
 $cmd || return (0, $text{'setup_ewebfcgidcmd'});
+&foreign_require("systemd");
 
-# Create init script
-&foreign_require("init");
-my $old_init_mode = $init::init_mode;
-if ($init::init_mode eq "upstart") {
-	$init::init_mode = "init";
-	}
-my $name = &init_script_fcgiwrap_name($d);
-my %cmds_abs = (
-	'echo', &has_command('echo'),
-	'cat', &has_command('cat'),
-	'chmod', &has_command('chmod'),
-	'kill', &has_command('kill'),
-	'sleep', &has_command('sleep'),
-	'fuser', &has_command('fuser'),
-	'rm', &has_command('rm'),
-	);
-if (defined(&init::enable_at_boot_as_user)) {
-	# Init system can run commands as the user
-	&init::enable_at_boot_as_user($name,
-		      "Apache fcgiwrap server for $d->{'dom'}",
-		      "$cmds_abs{'rm'} -f $port ; $cmd >>$log 2>&1 </dev/null & $cmds_abs{'echo'} \$! >$pidfile && sleep 2 && $cmds_abs{'chmod'} 777 $port",
-		      "$cmds_abs{'kill'} `$cmds_abs{'cat'} $pidfile` ; ".
-		      "$cmds_abs{'sleep'} 1 ; ".
-		      "$cmds_abs{'rm'} -f $port",
-		      undef,
-		      { 'fork' => 1,
-			'pidfile' => $pidfile },
-		      $d->{'user'},
-		      );
-	}
-else {
-	# Older Webmin requires use of command_as_user
-	&init::enable_at_boot($name,
-		      "Apache fcgiwrap server for $d->{'dom'}",
-		      &command_as_user($d->{'user'}, 0,
-			"$cmd >>$log 2>&1 </dev/null")." & $cmds_abs{'echo'} \$! >$pidfile && $cmds_abs{'chmod'} +r $pidfile && sleep 2 && $cmds_abs{'chmod'} 777 $port",
-		      &command_as_user($d->{'user'}, 0,
-			"$cmds_abs{'kill'} `$cmds_abs{'cat'} $pidfile`").
-			" ; $cmds_abs{'sleep'} 1".
-			($cmds_abs{'fuser'} ? " ; $cmds_abs{'fuser'} $port | xargs kill"
-					    : "").
-			" ; $cmds_abs{'rm'} -f $port",
-		      undef,
-		      { 'fork' => 1,
-			'pidfile' => $pidfile },
-		      );
-	}
-$init::init_mode = $old_init_mode;
+# Compare both unit files before interrupting a running worker.
+my $name = &fcgiwrap_unit_name($d);
+my ($sname, $vname) = ( "$name.socket", "$name.service" );
+my $socket = &get_fcgiwrap_socket_file($d);
+my ($sunit, $vunit) = &fcgiwrap_systemd_units($d, $cmd, $socket,
+					      $webuser || &get_apache_user($d));
+my $dir = &systemd::get_local_unit_root();
+my $existing = -e "$dir/$sname" || -e "$dir/$vname";
 
-# Launch it, and save the PID
-&init::start_action($name);
+if (&read_file_contents("$dir/$sname") ne $sunit ||
+    &read_file_contents("$dir/$vname") ne $vunit) {
+	# Stop the socket first so a request cannot restart the old worker.
+	foreach my $unit ($sname, $vname) {
+		next if (!-e "$dir/$unit");
+		my ($ok, $out) = &systemd::stop_unit($unit);
+		return (0, "<pre>".&html_escape($out)."</pre>") if (!$ok);
+		}
+	&systemd::write_unit_file("$dir/$vname", $vunit);
+	&systemd::write_unit_file("$dir/$sname", $sunit);
+	}
 
-return (1, $port);
+# Enable the socket at boot and start listening now.
+my ($ok, $out) = &systemd::enable_unit($sname);
+if ($ok) {
+	($ok, $out) = &systemd::start_unit($sname);
+	# start_unit can append the host journal. Report the systemctl error.
+	$out =~ s/\n.*//s if (!$ok);
+	}
+if (!$ok) {
+	# Clean up failed first-time setup. Preserve existing units for retry.
+	&delete_fcgiwrap_units($name) if (!$existing);
+	return (0, "<pre>".&html_escape($out)."</pre>");
+	}
+return (1, $socket);
 }
 
-# delete_fcgiwrap_server(&domain)
-# Shut down the fcgiwrap process, and delete it from starting at boot
+# fcgiwrap_unit_name(&domain)
+# The site ID survives renames and keeps similar domain names distinct.
+sub fcgiwrap_unit_name
+{
+my ($d) = @_;
+return "fcgiwrap-virtualmin\@$d->{'id'}";
+}
+
+# get_fcgiwrap_socket_file(&domain)
+# Stopping the distribution's fcgiwrap service can remove its runtime
+# directory. Keep Virtualmin's sockets in a separate directory.
+sub get_fcgiwrap_socket_file
+{
+my ($d) = @_;
+return "/run/virtualmin-fcgiwrap/$d->{'id'}.sock";
+}
+
+# fcgiwrap_systemd_units(&domain, command, socket, web-server-user)
+# Return the socket and service unit text. The web server owns the socket.
+# Its root-owned directory prevents the site owner from replacing it.
+sub fcgiwrap_systemd_units
+{
+my ($d, $cmd, $socket, $webuser) = @_;
+my $name = &fcgiwrap_unit_name($d);
+my $sunit = &systemd::render_unit({
+	'type' => 'socket',
+	'description' => "Virtualmin fcgiwrap socket for $d->{'dom'}",
+	'body' => &systemd::render_socket_body({
+			'listenstream' => $socket,
+			'user' => $webuser,
+			'mode' => '0600',
+			'removeonstop' => 1 }),
+	'options' => { 'wantedby' => 'sockets.target' } });
+
+# Run CGI scripts as the site owner using the socket passed on standard input.
+# Only the socket starts the service, so it is never enabled on its own.
+my $vunit = &systemd::render_unit({
+	'type' => 'service',
+	'description' => "Virtualmin fcgiwrap server for $d->{'dom'}",
+	'service' => { 'start' => "$cmd ".'$DAEMON_OPTS -c ${DAEMON_PROCS}' },
+	'options' => {
+		'requires' => "$name.socket",
+		'after' => 'nss-user-lookup.target',
+		'env' => 'DAEMON_OPTS=-f DAEMON_PROCS=1',
+		'envfile' => "-$module_config_directory/fcgiwrap",
+		'user' => $d->{'user'},
+		'group' => $d->{'ugroup'},
+		'stdin' => 'socket',
+		'logstd' => 'journal',
+		'logerr' => 'journal',
+		'noinstall' => 1 } });
+return ($sunit, $vunit);
+}
+
+# delete_fcgiwrap_units(name)
+# Remove the listening socket before its worker, so it cannot restart it.
+sub delete_fcgiwrap_units
+{
+my ($name) = @_;
+my $dir = &systemd::get_local_unit_root();
+foreach my $unit ("$name.socket", "$name.service") {
+	next if (!-e "$dir/$unit");
+	&systemd::disable_unit($unit) if ($unit eq "$name.socket");
+	&systemd::stop_unit($unit);
+	&systemd::delete_system_unit($unit, "$dir/$unit");
+	}
+}
+
+# delete_legacy_fcgiwrap_server(&domain, [socket], [pid-directory])
+# Remove the site's old socket, PID file and matching service.
+sub delete_legacy_fcgiwrap_server
+{
+my ($d, $socket, $piddir) = @_;
+$socket = $d->{'fcgiwrap_port'} if (@_ == 1);
+$piddir ||= "/var/fcgiwrap";
+my $domdir = "/var/fcgiwrap/$d->{'id'}.sock";
+return if ($socket ne "$domdir/socket");
+&foreign_require("systemd");
+my $name = &init_script_fcgiwrap_name($d).".service";
+my $file = &systemd::get_local_unit_root()."/$name";
+# Old unit names can collide. Check the socket path before stopping a service.
+if (&read_file_contents($file) =~ m{^ExecStart=.*\Q$domdir/socket\E\s}m) {
+	&systemd::disable_unit($name);
+	&systemd::stop_unit($name);
+	&systemd::delete_system_unit($name, $file);
+	# Older stop commands can leave the retired service marked failed.
+	&system_logged("systemctl reset-failed ".quotemeta($name).
+		       " >/dev/null 2>&1");
+	}
+
+# Unlink the old socket as the site's current user, including after a rename.
+&unlink_file_as_domain_user(&get_domain($d->{'id'}) || $d, $socket);
+rmdir($domdir);
+unlink("$piddir/$d->{'id'}.fcgiwrap.pid");
+}
+
+# delete_fcgiwrap_server(&domain, [legacy-socket], [pid-directory])
+# Stop serving CGI and remove the site's socket and service units.
 sub delete_fcgiwrap_server
 {
 my ($d) = @_;
-
-# Stop the server
-&foreign_require("init");
-my $name = &init_script_fcgiwrap_name($d);
-&init::stop_action($name);
-
-# Delete init script
-my $old_init_mode = $init::init_mode;
-if ($init::init_mode eq "upstart") {
-        $init::init_mode = "init";
-        }
-&init::disable_at_boot($name);
-&init::delete_at_boot($name);
-$init::init_mode = $old_init_mode;
-
-# Delete socket file, if any
-if ($d->{'fcgiwrap_port'} =~ /^(\/\S+)\/socket$/) {
-	my $domdir = $1;
-	&unlink_file($d->{'fcgiwrap_port'});
-	&unlink_file($domdir);
-	delete($d->{'fcgiwrap_port'});
-	}
-}
-
-# get_fcgiwrap_server_command(&domain, port)
-# Returns a command to run the fcgiwrap server, log file and PID file
-sub get_fcgiwrap_server_command
-{
-my ($d, $port) = @_;
-my $cmd = &has_command("fcgiwrap");
-$cmd .= " -s unix:".$port;
-my $log = "$d->{'home'}/logs/fcgiwrap.log";
-my $piddir = "/var/fcgiwrap";
-if (!-d $piddir) {
-	&make_dir($piddir, 0777);
-	}
-my $pidfile = "$piddir/$d->{'id'}.fcgiwrap.pid";
-return ($cmd, $log, $pidfile);
+&foreign_require("systemd");
+&delete_fcgiwrap_units(&fcgiwrap_unit_name($d));
+&delete_legacy_fcgiwrap_server(@_);
+delete($main::pending_apache_fcgiwrap{$d->{'id'}});
+delete($d->{'fcgiwrap_legacy_dom'});
 }
 
 # init_script_fcgiwrap_name(&domain)
-# Returns the name of the init script for the FCGId server
+# Returns the service name used before fcgiwrap socket activation.
 sub init_script_fcgiwrap_name
 {
 my ($d) = @_;
-my $name = "fcgiwrap-$d->{'dom'}";
+my $name = "fcgiwrap-".($d->{'fcgiwrap_legacy_dom'} || $d->{'dom'});
 $name =~ s/\./-/g;
 return $name;
 }
 
 # get_fcgiwrap_status(&domain)
-# Returns 0 if no init script exists, 1 if it exists but is down, or 2 if 
-# exists and is running
+# Return 0 if the socket unit cannot be read, 1 if inactive, 2 if active.
 sub get_fcgiwrap_status
 {
 my ($d) = @_;
-my $name = &init_script_fcgiwrap_name($d);
-&foreign_require("init");
-my $st = &init::action_status($name);
-return 0 if (!$st);
-my $r = &init::status_action($name);
-return $r == 1 ? 2 : 1;
+&foreign_require("systemd");
+my $name = &fcgiwrap_unit_name($d);
+return 0 if (!-r &systemd::get_local_unit_root()."/$name.socket");
+return &systemd::is_active("$name.socket") ? 2 : 1;
 }
 
-# enable_apache_fcgiwrap(&domain)
-# Turn on fcgiwrap for running CGIs for a domain
+# enable_apache_fcgiwrap(&domain, [old-socket])
+# Configure CGI on the site's Apache virtual hosts. With an old socket,
+# update only handlers that already use the old or new socket.
 sub enable_apache_fcgiwrap
 {
-my ($d) = @_;
-my ($ok, $port) = &setup_fcgiwrap_server($d);
-return $port if (!$ok);
-$d->{'fcgiwrap_port'} = $port;
+my ($d, $oldsocket) = @_;
 my @ports = ( $d->{'web_port'} );
 push(@ports, $d->{'web_sslport'}) if ($d->{'ssl'});
+my $cgid = &cgi_bin_dir($d);
+my @hosts;
+
+# Check both virtual hosts before touching their handlers or starting a socket.
 foreach my $p (@ports) {
 	my ($virt, $vconf, $conf) = &get_apache_virtual($d->{'dom'}, $p);
-	next if (!$virt);
-	my @dirs = &apache::find_directive_struct("Directory", $vconf);
-	my $cgid = &cgi_bin_dir($d);
-	my ($dir) = grep { $_->{'words'}->[0] eq $cgid } @dirs;
-	if ($dir) {
-		&apache::save_directive("SetHandler",
-		  [ "proxy:unix:$port|fcgi://localhost" ],
-		  $dir->{'members'}, $conf);
-		&apache::save_directive("ProxyFCGIBackendType", ["GENERIC"],
-					$dir->{'members'}, $conf);
-		my @sca = &apache::find_directive("ScriptAlias", $vconf);
-		@sca = grep { !/^\/cgi-bin\/\s/ } @sca;
-		push(@sca, "/cgi-bin/ ".&cgi_bin_dir($d)."/");
+	next if (!$virt);	# SSL may still be under construction
+	my ($dir) = grep { $_->{'words'}->[0] eq $cgid }
+		&apache::find_directive_struct("Directory", $vconf);
+	if ($oldsocket) {
+		# Leave custom handlers in place during a refresh.
+		my $socket = $dir && &fcgiwrap_handler_socket($dir);
+		next if ($socket ne $oldsocket &&
+			 $socket ne &get_fcgiwrap_socket_file($d));
+		}
+	return "$cgid not found" if (!$dir);
+	push(@hosts, [ $virt, $vconf, $conf, $dir ]);
+	}
+return $text{'setup_efcgiwraphandler'} if ($oldsocket && !@hosts);
+return &text('import_noweb', $d->{'dom'}) if (!@hosts);
+my ($ok, $port) = &setup_fcgiwrap_server($d);
+return $port if (!$ok);
+
+# Write the handlers once the new socket is listening.
+foreach my $host (@hosts) {
+	my ($virt, $vconf, $conf, $dir) = @$host;
+	&apache::save_directive("SetHandler",
+		[ "proxy:unix:$port|fcgi://localhost" ],
+		$dir->{'members'}, $conf);
+	if (!$oldsocket) {
+		# Explicitly enabling CGI also sets up the alias and backend.
+		&apache::save_directive("SuexecUserGroup", [ ], $vconf, $conf);
+		&apache::save_directive("ProxyFCGIBackendType", [ "GENERIC" ],
+				$dir->{'members'}, $conf);
+		my @sca = grep { !/^\/cgi-bin\/\s/ }
+			       &apache::find_directive("ScriptAlias", $vconf);
+		push(@sca, "/cgi-bin/ $cgid/");
 		&apache::save_directive("ScriptAlias", \@sca, $vconf, $conf);
-		&flush_file_lines($virt->{'file'});
 		}
-	else {
-		return "$cgid not found";
-		}
+	&flush_file_lines($virt->{'file'});
+	}
+# Keep the old socket in the domain record until Apache accepts the reload.
+if ($d->{'fcgiwrap_port'} eq "/var/fcgiwrap/$d->{'id'}.sock/socket") {
+	$main::pending_apache_fcgiwrap{$d->{'id'}} = $d;
+	}
+else {
+	# No old worker of this site is serving, so record the new socket now.
+	$d->{'fcgiwrap_port'} = $port;
+	delete($d->{'fcgiwrap_legacy_dom'});
 	}
 &register_post_action(\&restart_apache);
 return undef;
@@ -5506,20 +5675,16 @@ sub disable_apache_fcgiwrap
 my ($d) = @_;
 my @ports = ( $d->{'web_port'} );
 push(@ports, $d->{'web_sslport'}) if ($d->{'ssl'});
-my $port = $d->{'fcgiwrap_port'};
 foreach my $p (@ports) {
         my ($virt, $vconf, $conf) = &get_apache_virtual($d->{'dom'}, $p);
         next if (!$virt);
         my @dirs = &apache::find_directive_struct("Directory", $vconf);
         my $cgid = &cgi_bin_dir($d);
         my ($dir) = grep { $_->{'words'}->[0] eq $cgid } @dirs;
-	if ($dir) {
-		if ($port) {
-			my @sh = &apache::find_directive("SetHandler", $vconf);
-			@sh = grep { !/proxy:unix:\Q$port\E:/ } @sh;
-			&apache::save_directive("SetHandler", \@sh,
-						$dir->{'members'}, $conf);
-			}
+	if ($dir && &fcgiwrap_handler_socket($dir)) {
+		# Clear only a handler that uses a Virtualmin fcgiwrap socket
+		&apache::save_directive("SetHandler", [],
+					$dir->{'members'}, $conf);
 		&apache::save_directive("ProxyFCGISetEnvIf", [],
 					$dir->{'members'}, $conf);
 		&apache::save_directive("ProxyFCGIBackendType", [],
