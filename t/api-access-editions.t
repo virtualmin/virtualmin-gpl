@@ -50,6 +50,8 @@ sub text {
 sub master_admin { return !$access{noconfig}; }
 # require_acl(): use the stubs below instead of Webmin's user module.
 sub require_acl { }
+# read_file(path, &config): the fixture has no global Webmin settings.
+sub read_file { return 1; }
 # obtain_lock_webmin(): mark the simulated lock held for write assertions.
 sub obtain_lock_webmin { $locked = 1; }
 # release_lock_webmin(): mark the lock released so failures can be checked too.

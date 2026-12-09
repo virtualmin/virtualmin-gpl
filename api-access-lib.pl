@@ -590,6 +590,11 @@ my @changed;
 # Turn Webmin write errors into exceptions so the lock is released on failure.
 local $main::error_must_die = 1;
 eval {
+	# Webmin rewrites its global config when saving or deleting a login.
+	# Pick up account edits made since this request loaded the ACL module.
+	my %current;
+	&read_file($config_file, \%current) || die "Cannot read $config_file: $!\n";
+	%acl::gconfig = %current;
 	# The UI supplies form fields directly. The CLI callback reads the latest
 	# account settings under this lock, then applies its requested changes.
 	# Reading before the lock could overwrite an edit made while waiting.

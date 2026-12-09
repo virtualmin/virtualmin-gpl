@@ -6,7 +6,7 @@
 # unblock-policy, edition-info, seed-pro-grants, make-pro-alias,
 # theme-authentic, theme-gray, clear-policy, restore-policy, inspect-options,
 # seed-options-2fa, seed-options-hash, drift-options-quota, inspect-warning,
-# accounts-only, restore-accounts-only,
+# overlapping-edit, accounts-only, restore-accounts-only,
 # and cleanup.
 
 use strict;
@@ -73,6 +73,16 @@ elsif ($mode eq 'edition-info') {
 	# Report metadata independently of the current user's saved grants.
 	print encode_json({ pro => $virtualmin_pro ? 1 : 0,
 		commands => [ &list_api_access_commands() ] });
+	}
+elsif ($mode eq 'overlapping-edit') {
+	# Load the CLI before another administrator changes the description.
+	&foreign_require('virtual-server');
+	&foreign_require('virtual-server', 'api-account-cli.pl');
+	system('virtualmin', 'modify-api-account', '--name', $fixture->{user},
+	       '--desc', 'Concurrent edit') == 0 or die "Description update failed";
+	# Disabling the account must preserve that newer description.
+	&virtual_server::api_account_cli('modify', [ '--name', $fixture->{user},
+	                                            '--disable' ]);
 	}
 elsif ($mode eq 'seed-pro-grants') {
 	# Simulate a downgrade or hand-edited ACL on this fixture account only.

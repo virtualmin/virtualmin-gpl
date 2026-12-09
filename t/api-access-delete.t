@@ -25,6 +25,8 @@ sub ReadParse { }
 sub master_admin { return $admin; }
 # require_acl(): account operations are provided by the stubs below.
 sub require_acl { }
+# read_file(path, &config): the fixture has no global Webmin settings.
+sub read_file { return 1; }
 # error_setup(message): omit the prefix; this fixture renders no UI.
 sub error_setup { }
 # error(message): stop the request before any later mutation.

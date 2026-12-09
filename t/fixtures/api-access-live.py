@@ -591,6 +591,10 @@ def check_account_cli(form):
     out = api('list-commands', [('name-only', '')], admin=True)
     check(all(name in out.splitlines() for name in commands),
           'master HTTP command listing includes account commands', out)
+    helper_call('overlapping-edit')
+    changed = json.loads(helper_call('inspect'))
+    check(changed['description'] == 'Concurrent edit' and changed['api_disabled'] == '1',
+          'overlapping partial edits preserve both the description and disabled status')
     # Editing a field must preserve permissions and account identity.
     code, out = account_cli('modify-api-account', ['--name', fixture['user'],
                                                 '--desc', '', '--disable'])
