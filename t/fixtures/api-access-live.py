@@ -499,6 +499,11 @@ def check_editions():
         out = api('clone-domain', [('domain', fixture['domain']),
                   ('newdomain', fixture['clone']), ('newpass', fixture['domain_password'])])
         check('Exit status: 0' in out, 'Pro API account clones its server', out)
+        # The account only allows template 0. Aliases use the account's
+        # default when the request omits a template.
+        out = api('create-domain', [('domain', fixture['outside']),
+                  ('alias', fixture['domain'])])
+        check('Exit status: 0' in out, 'API account creates an alias using its default template', out)
     # Root's CLI help must stay reachable on either edition.
     for command in gated:
         status, out = account_cli(command, ['--help'])

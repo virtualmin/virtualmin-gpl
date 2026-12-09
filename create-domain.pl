@@ -603,15 +603,17 @@ if (!$is_master) {
 	  !&can_edit_redirect() &&
 		&usage("You are not allowed to configure redirects");
 	}
-# Ordinary owners may only create a sub-server under an existing account.
+# Callers other than the master administrator and API accounts may only
+# create sub-servers.
 if (!$is_master && !$is_api) {
 	$parentdomain || &usage("Only sub-servers can be created, so the ".
 				"--parent, --alias or --subdom flag must ".
 				"be given");
 	}
 if ($template eq "") {
-	# API accounts have their own default template.
-	$template = $is_api ? $access{'api_template'} :
+	# API accounts use their own default for top-level servers and aliases.
+	$template = $is_api && (!$parentdomain || $aliasdomain) ?
+		$access{'api_template'} :
 		&get_init_template($parentdomain);
 	}
 $tmpl = &get_template($template);

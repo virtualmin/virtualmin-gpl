@@ -114,6 +114,11 @@ if (!&master_admin()) {
 			      "virtual servers that can be created");
 	# Check any restriction on the names he can use
 	my $parent = $d->{'parent'} ? &get_domain($d->{'parent'}) : undef;
+	# A child clone creates a sibling under the same parent account.
+	if (&is_api_access_user() && $d->{'parent'} &&
+	    (!$parent || !&can_edit_domain($parent))) {
+		&usage("Cloning a sub-server requires access to its parent");
+		}
 	my $derr = &allowed_domain_name($parent, $newdomain);
 	&usage($derr) if ($derr);
 	}
