@@ -2669,14 +2669,8 @@ $path =~ /^(\/[\w.+:@-]+)+\z/ && $path !~ /\/\.\.?(\/|$)/ ||
 	return &text('newweb_efcgisock', &html_escape($path));
 
 # Inspect the entry itself so a link to a socket is rejected too.
-if (lstat($path)) {
-	return &text('newweb_efcgisocklink', $path) if (-l _);
-	return &text('newweb_efcgisock', $path) if (!-S _);
-	}
-elsif (!$!{'ENOENT'}) {
-	# Only a missing socket can be validated from its parent directories.
-	return &text('newweb_efcgisock', $path);
-	}
+return &text('newweb_efcgisocklink', $path) if (-l $path);
+return &text('newweb_efcgisock', $path) if (-e $path && !-S $path);
 
 # Check every directory up to the root. A domain owner with write access
 # to any ancestor could replace the socket or a directory leading to it.

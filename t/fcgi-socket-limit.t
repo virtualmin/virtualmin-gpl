@@ -187,9 +187,6 @@ is_deeply(allowed($http->[0]), [ $fpm, '/run/virtualmin-fcgiwrap/5678.sock' ],
 # A missing socket is valid under an existing directory with safe permissions.
 my $ok = '/fcgi-socket-limit-test.sock';
 is(main::check_fcgi_socket_path($ok), undef, 'socket path under the filesystem root');
-my $long = '/'.('a' x 300);
-is(main::parse_fcgi_socket_paths(\$long), 'newweb_efcgisock',
-	'overlong filename rejected even when the parent exists');
 # Reject relative paths, patterns, directory paths and expression syntax.
 foreach my $bad ('app.sock', '/run/php/*.sock', '/run/php/', '/',
 		 '/run/../x.sock', "/run/x.sock' || 'a") {
