@@ -21,7 +21,7 @@ for my $file ('list-domains.pl', 'list-shared-addresses.pl',
 
 {
     package virtual_server;
-    our (%access, %in, @in, %text, $endpoint, $admin, $command_dir,
+    our (%access, %config, %in, @in, %text, $endpoint, $admin, $command_dir,
          $module_name, @api_access_commands, $api_access_commands_loaded,
          $virtualmin_pro);
     # Load the real authorization helpers without module initialization.
@@ -38,7 +38,7 @@ for my $file ('list-domains.pl', 'list-shared-addresses.pl',
     # master_admin(): select whether ordinary role checks would grant access.
     sub master_admin { return $admin; }
     # reseller_admin(): these fixtures cover master, owner, and API accounts.
-    sub reseller_admin { return 0; }
+    sub reseller_admin { return $access{'reseller'}; }
     # module_root_directory(module): resolve scripts only inside the fixture.
     sub module_root_directory {
         return "$command_dir/pro" if $_[0] eq 'virtual-server/pro';
@@ -137,6 +137,23 @@ for my $case (
         unlike($output, qr/DISPATCHED/, "$label executes nothing");
     }
 }
+
+subtest 'only dedicated accounts can use the restricted endpoint' => sub {
+    local $virtual_server::config{api_accounts_only} = 1;
+    for my $caller (['master', {}, 1], ['owner', { edit_remote_api => 1 }, 0],
+                    ['reseller', { reseller => 1, edit_remote_api => 1 }, 0]) {
+        my ($label, $policy, $master) = @$caller;
+        my (undef, $out) = run_request('', $policy, $master);
+        like($out, qr/Only API accounts can use/, "$label is refused");
+        unlike($out, qr/DISPATCHED/, "$label cannot execute the command");
+    }
+    my (undef, $out) = run_request($endpoint, \%granted, 0);
+    like($out, qr/DISPATCHED/, 'an enabled account keeps its grant');
+    for my $policy ({ %granted, api_disabled => 1 }, { %granted, api_commands => '' }) {
+        (undef, $out) = run_request($endpoint, $policy, 0);
+        unlike($out, qr/DISPATCHED/, 'a disabled account or missing grant is still denied');
+    }
+};
 
 # Missing policy errors must honor the requested output format too.
 my ($status, $output) = run_request($endpoint, {}, 1, 1);

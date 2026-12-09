@@ -244,6 +244,7 @@ letsencrypt_wild=0
 allow_subset=0
 php_log=1
 dns_secany=0
+api_accounts_only=0
 single_tx=1
 err_letsencrypt=0
 bind_spf=yes

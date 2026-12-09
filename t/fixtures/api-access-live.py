@@ -18,7 +18,8 @@ password hash imports, privileged file inputs, warning badges, secret output,
 web directives, custom logs, 2FA removal, home relocation and harmless root hooks.
 --warnings-only runs just the extended permission checks on fresh domains.
 --input-validation-only checks database options and undefined custom fields.
---cli-only tests account management from the root CLI and through remote.cgi.
+--cli-only tests account management from the root CLI and through remote.cgi,
+and the option that limits remote.cgi to API accounts.
 --editions-only checks command permissions, direct and batch requests, and plan
 changes on GPL or Pro. It also checks forms in both themes. On GPL, it adds saved
 Pro grants to simulate a downgrade without changing the VM's license.
@@ -616,6 +617,25 @@ def check_account_cli(form):
     check(status == 401, 'CLI password rotation revokes the old password', out)
     fixture['password'] = fixture['replacement_password']
     check('Exit status: 0' in api('list-domains'), 'replacement CLI password authenticates')
+    # The module option limits remote.cgi to API accounts, for masters too.
+    helper_call('accounts-only')
+    try:
+        for name in ('list-domains', 'list-api-accounts'):
+            result = json.loads(api(name, [('json', '')], admin=True))
+            check(result['status'] == 'error' and
+                  'Only API accounts can use the remote API' in result['error'],
+                  'accounts-only option refuses a master calling ' + name,
+                  json.dumps(result))
+        check('Exit status: 0' in api('list-domains'),
+              'accounts-only option still allows the API account')
+        code, out = account_cli('list-api-accounts', ['--name-only'])
+        check(code == 0 and fixture['user'] in out.splitlines(),
+              'accounts-only option leaves the root CLI unchanged', out)
+    finally:
+        # Restore the saved setting even if an assertion fails.
+        helper_call('restore-accounts-only')
+    check('Exit status: 0' in api('list-domains', admin=True),
+          'master can use remote.cgi again after the option is restored')
     # Validation failures must preserve the entire saved account and policy.
     state = json.loads(helper_call('inspect'))
     for args in (['--command', 'create-api-account'], ['--default-plan', fixture['forbidden_plan']],

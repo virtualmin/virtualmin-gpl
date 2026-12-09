@@ -5076,6 +5076,7 @@ sysinfo_pythonpath=Path to Python
 remote_ecannot=You are not allowed to run remote commands
 remote_ecannotprogram=You are not allowed to run the command $1
 remote_enoprogram=Missing program parameter. Specify a command, for example program=list-domains
+remote_eaccountsonly=Only API accounts can use the remote API on this system
 remote_epassbody=Send the API account password in the POST body
 remote_ecannotcap=You are not allowed to run this command for virtual server $1
 remote_ecannotdom=Virtual server $1 does not exist

@@ -23,6 +23,10 @@ if (&webmin_user_api_only() eq 'virtual-server/remote.cgi' &&
     !&is_api_access_user()) {
 	&api_error($text{'remote_ecannot'});
 	}
+# The administrator can limit the remote API to dedicated API accounts.
+if ($config{'api_accounts_only'} && !&is_api_access_user()) {
+	&api_error($text{'remote_eaccountsonly'});
+	}
 # Some commands require Virtualmin Pro for API accounts.
 if (&is_api_access_user() && !$access{'api_disabled'}) {
 	# Check the command behind each alias.

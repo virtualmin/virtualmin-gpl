@@ -6,14 +6,15 @@
 # unblock-policy, edition-info, seed-pro-grants, make-pro-alias,
 # theme-authentic, theme-gray, clear-policy, restore-policy, inspect-options,
 # seed-options-2fa, seed-options-hash, drift-options-quota, inspect-warning,
+# accounts-only, restore-accounts-only,
 # and cleanup.
 
 use strict;
 use warnings;
 no warnings 'uninitialized';
 use JSON::PP;
-our (%access, $module_name, $module_config_directory, $module_root_directory,
-     $virtualmin_pro);
+our (%access, %config, $module_name, $module_config_directory,
+     $module_root_directory, $virtualmin_pro);
 # Allow the installed Webmin path to vary between disposable test VMs.
 my $webmin_root = $ENV{'API_TEST_WEBMIN_ROOT'} || '/usr/share/webmin';
 unshift(@INC, $webmin_root);
@@ -32,6 +33,7 @@ require './virtual-server-lib.pl';
 &require_acl();
 my $policy_file = "$module_config_directory/$fixture->{user}.acl";
 my $saved_policy = "$file.policy";
+my $saved_config = "$file.config";
 my $alias_file = "$fixture->{user}-acme-alias.pl";
 my $pro_alias_file = "$fixture->{user}-create-alias.pl";
 
@@ -219,6 +221,18 @@ elsif ($mode eq 'restore-policy') {
 	&save_module_acl($policy, $fixture->{user}, $module_name, 1);
 	unlink($saved_policy) or die $!;
 	}
+elsif ($mode eq 'accounts-only') {
+	# Save the current setting, then limit remote.cgi to API accounts.
+	!-e $saved_config || die "Option fixture already exists";
+	open(my $saved, '>', $saved_config) or die $!;
+	print $saved encode_json({ value => $config{'api_accounts_only'} });
+	close($saved) or die $!;
+	&save_module_config_keys({ 'api_accounts_only' => 1 });
+	}
+elsif ($mode eq 'restore-accounts-only') {
+	# Put back the saved setting, removing the key if it was unset.
+	&restore_accounts_only();
+	}
 elsif ($mode eq 'block-policy') {
 	# Force a real file-backed ACL write failure for this new fixture only.
 	my $account = &acl::get_user($fixture->{user});
@@ -236,6 +250,8 @@ elsif ($mode eq 'unblock-policy') {
 elsif ($mode eq 'cleanup') {
 	# The driver handles domain deletion through the administrator API.
 	unlink($saved_policy) or die $! if (-e $saved_policy);
+	# Undo an option change left by an interrupted test.
+	&restore_accounts_only() if (-e $saved_config);
 	# Remove test aliases only if their setup steps completed.
 	unlink($alias_file) or die $! if (-e $alias_file);
 	unlink($pro_alias_file) or die $! if (-e $pro_alias_file);
@@ -263,3 +279,22 @@ else {
 	# Reject unknown operations instead of leaving ambiguous fixture state.
 	die "Unknown fixture operation\n";
 	}
+
+# restore_accounts_only()
+# Restores the remote API option saved by the accounts-only mode.
+sub restore_accounts_only
+{
+local *SAVED;
+&open_readfile(\*SAVED, $saved_config) or die $!;
+my $saved = decode_json(do { local $/; <SAVED> });
+close(SAVED);
+if (defined($saved->{'value'})) {
+	# Put back the value the system had before the test.
+	&save_module_config_keys({ 'api_accounts_only' => $saved->{'value'} });
+	}
+else {
+	# The key was unset before the test.
+	&save_module_config_keys({ }, [ 'api_accounts_only' ]);
+	}
+unlink($saved_config) or die $!;
+}
