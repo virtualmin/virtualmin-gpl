@@ -162,6 +162,11 @@ while(@ARGV > 0) {
 		}
 	}
 $apicmd || &usage("Missing command to run");
+# Account commands need direct HTTP dispatch for POST and password checks.
+if (($main::virtualmin_remote_api || $ENV{'VIRTUALMIN_REMOTE_API'}) &&
+    &is_api_account_command($apicmd)) {
+	&usage("Call API account commands directly through the remote API");
+	}
 
 if (@ids) {
 	# Get domains by IDs

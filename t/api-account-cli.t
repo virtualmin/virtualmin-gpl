@@ -5,7 +5,7 @@ use warnings;
 use Test::More;
 use FindBin;
 our (%text, %access, $admin, $module_name, @api_access_commands,
-     $api_access_commands_loaded, $virtualmin_remote_api, $webmin_script_type);
+     $api_access_commands_loaded);
 # Load the real policy functions without starting Webmin or reading its config.
 do "$FindBin::Bin/../security-lib.pl" or die $@ || $!;
 do "$FindBin::Bin/../commands-lib.pl" or die $@ || $!;
@@ -54,25 +54,24 @@ my $account = { name => 'billing', real => 'Existing description', policy => {
     qw(list-domains create-domain);
 $api_access_commands_loaded = 1;
 
-# Root terminal listings retain CLI commands; every HTTP context rejects them.
+# The master administrator may run account commands, also over HTTP. Other
+# roles, including API accounts, may not.
 foreach my $name (qw(create-api-account modify-api-account delete-api-account list-api-accounts)) {
-    ok(can_remote($name), "$name appears in local root command listings");
-    foreach my $marker (qw(REQUEST_METHOD GATEWAY_INTERFACE VIRTUALMIN_REMOTE_API)) {
-        local $ENV{$marker} = '1';
-        ok(!can_remote($name), "$name denied with $marker");
+    ok(can_remote($name), "$name is allowed for the master administrator");
+    {
+        # remote.cgi marks its children; the marker must not block a master.
+        local $ENV{'VIRTUALMIN_REMOTE_API'} = '1';
+        ok(can_remote($name), "$name is allowed for a master over HTTP");
     }
     {
-        # In-process dispatch still carries the API marker after CGI cleanup.
-        local $main::virtualmin_remote_api = 1;
-        ok(!can_remote($name), "$name denied in an API child");
-    }
-    {
-        # Webmin can identify a web request even without CGI environment fields.
-        local $main::webmin_script_type = 'web';
-        ok(!can_remote($name), "$name denied in Webmin HTTP context");
+        # An API account cannot run these, even with a hand-edited grant.
+        local $access{'api_id'} = 'fixture';
+        local $access{'api_commands'} = "virtual-server:$name";
+        ok(!can_remote($name), "$name denied to an API account");
     }
     # A non-master caller cannot delegate these commands through legacy ACLs.
     local $admin = 0;
+    ok(!can_remote($name), "$name denied to a non-master caller");
     ok(!can_remote_as_user($name), "$name cannot be delegated");
 }
 
@@ -135,6 +134,10 @@ is($params->{desc}, '', 'empty description explicitly clears it');
 foreach my $args (
     ['--name', 'billing', '--enable', '--disable'],
     ['--name', 'billing', '--passfile', 'x', '--pass-stdin'],
+    ['--name', 'billing', '--pass', 'x', '--passfile', 'y'],
+    ['--name', 'billing', '--pass', 'x', '--pass-stdin'],
+    ['--name', 'billing', '--pass'],
+    ['--name', 'billing', '--desc', '--disable'],
     ['--name', 'billing', '--command'],
     ['--name', 'billing', '--unknown'],
     ['--name', 'billing', '--passfile', '']) {
@@ -143,11 +146,45 @@ foreach my $args (
 }
 # Reject missing passwords, ambiguous resources and forbidden account targets.
 eval { parse_api_account_cli('create', ['--name', 'new-api']) };
-like($@, qr/requires --passfile or --pass-stdin/, 'creation requires password input');
+like($@, qr/requires --pass, --passfile or --pass-stdin/, 'creation requires password input');
+is(parse_api_account_cli('create', ['--name', 'billing', '--passfile', '0'])->{passfile},
+    '0', 'a file named zero is a valid password source');
+{
+    no warnings 'once';
+    local $main::virtualmin_remote_api = 1;
+    eval { parse_api_account_cli('create', ['--name', 'billing', '--passfile', '0']) };
+    like($@, qr/requires an absolute path/, 'remote password files need absolute paths');
+    is(parse_api_account_cli('create',
+        ['--name', 'billing', '--passfile', '/tmp/fixture-password'])->{passfile},
+        '/tmp/fixture-password', 'remote calls accept an absolute password file');
+}
+# Remote callers have no usable stdin, so --pass supplies the password directly.
+my $direct = parse_api_account_cli('create', ['--name', 'new-api', '--pass', 'b' x 24]);
+is($direct->{password}, 'b' x 24, '--pass supplies the password value');
+is(api_account_cli_params('create', $direct)->{password_def}, 0,
+    '--pass sets an explicit password');
+# Exercise the entry point so an early help check cannot bypass validation.
+{
+    no warnings qw(redefine once);
+    my ($form, $output);
+    local *save_api_access_accounts = sub { $form = $_[0]->(); return 'billing'; };
+    open(my $capture, '>', \$output) or die $!;
+    local *STDOUT = $capture;
+    api_account_cli('modify', ['--name', 'billing', '--pass', '--help']);
+    is($form->{password}, '--help', 'a literal help password reaches the account save');
+    $form = undef;
+    api_account_cli('modify', ['--name', 'billing', '--help']);
+    ok(!$form && $output =~ /virtualmin modify-api-account/,
+        'a help switch after other options prints usage without saving');
+}
+foreach my $action (qw(list delete)) {
+    eval { parse_api_account_cli($action, ['--name', 'billing', '--pass', 'x']) };
+    like($@, qr/not valid for $action/, "--pass is rejected for $action");
+}
 eval { api_account_cli_params('modify', {name => 'billing', plan => 'Duplicate'}) };
 like($@, qr/ambiguous plan/, 'duplicate display names require an ID');
 eval { api_account_cli_params('modify', {name => 'billing', commands => ['create-api-account']}) };
-like($@, qr/terminal-only/, 'CLI cannot grant terminal-only commands');
+like($@, qr/master-only/, 'CLI cannot grant master-only commands');
 eval { api_account_cli_params('delete', {name => 'root'}) };
 like($@, qr/Account missing/, 'deletion cannot target ordinary Webmin users');
 done_testing();

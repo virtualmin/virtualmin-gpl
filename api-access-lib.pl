@@ -60,7 +60,8 @@ my (%commands, %plugin_scoped);
 foreach my $entry (&list_api_commands()) {
 	my ($name, $canonical, $provider) =
 		@$entry{ 'name', 'canonical', 'provider' };
-	# Only executable command names can be granted, never account-management CLI.
+	# Skip invalid names, non-executable files and account management
+	# commands, which only master administrators can run.
 	next if ($name !~ /^[a-z0-9][a-z0-9-]*$/ || !-x $entry->{'path'} ||
 		&is_api_account_command($name) || &is_api_account_command($canonical));
 	my $core = $provider eq $module_name || $provider eq "$module_name/pro";
@@ -292,7 +293,7 @@ sub api_access_can_command
 my ($name) = @_;
 # An account must be active before any saved grant can authorize a command.
 return 0 if (!&is_api_access_user() || $access{'api_disabled'});
-# Reject terminal-only commands even if an old catalog or ACL contains one.
+# Account management stays reserved for master administrators.
 return 0 if (&is_api_account_command($name));
 # Both scoped and server-wide commands need a saved grant for this provider
 # and must be available in this edition.
@@ -621,7 +622,7 @@ eval {
 	else {
 		# Reject reserved names and existing Webmin or Unix accounts.
 		$name = $in{'name'};
-		$name =~ /^[a-z][a-z0-9_-]{0,63}$/ &&
+		$name =~ /^[a-z][a-z0-9_-]{0,63}\z/ &&
 			$name !~ /^(root|admin|sysadm|webmin)$/ ||
 			die($text{'apiaccess_ename'}."\n");
 		&acl::get_user($name) &&

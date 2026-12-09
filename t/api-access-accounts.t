@@ -46,7 +46,7 @@ $api_access_commands_loaded = 1;
 	api_commands => 'virtual-server:create-domain virtual-server:modify-domain virtual-server:list-domains virtual-server:create-template' );
 ok(is_api_access_user(), 'recognize dedicated account');
 ok(api_access_can_command('create-domain'), 'explicit command grant');
-# A hand-edited allowlist must not delegate terminal-only account management.
+# A hand-edited allowlist must not delegate account management.
 foreach my $name (qw(create-api-account modify-api-account delete-api-account list-api-accounts)) {
 	local $access{api_commands} = "virtual-server:$name";
 	ok(!api_access_can_command($name), "$name cannot be granted to an API account");
@@ -165,7 +165,7 @@ open(my $script, '>', "$catalog_dir/create-domain.pl") or die $!;
 print $script "#!/usr/bin/perl\n\n=head1 create-domain.pl\n\nCreate a domain\n\n=cut\n";
 close($script);
 chmod(0755, "$catalog_dir/create-domain.pl");
-# A terminal-only command and its symlink alias stay out of the selector.
+# An account management command and its symlink alias stay out of the selector.
 open(my $cli, '>', "$catalog_dir/create-api-account.pl") or die $!;
 print $cli "#!/usr/bin/perl\n\n=head1 create-api-account.pl\n\nCreate an API account.\n\n=cut\n";
 close($cli);
@@ -182,8 +182,8 @@ chmod(0755, "$catalog_dir/copied-create.pl");
 $api_access_commands_loaded = 0;
 @api_access_commands = ();
 my @catalog = list_api_access_commands();
-ok(!get_api_access_command('create-api-account'), 'root CLI is absent from the permission catalog');
-ok(!get_api_access_command('account-alias'), 'a root CLI alias is absent from the permission catalog');
+ok(!get_api_access_command('create-api-account'), 'account command is absent from the permission catalog');
+ok(!get_api_access_command('account-alias'), 'an account command alias is absent from the permission catalog');
 is(scalar(grep { !$_->{virtual} } @catalog), 1, 'aliases appear as one grant in the real catalog');
 is(get_api_access_command('older-create')->{name}, 'create-domain', 'alias chain resolves to canonical command');
 is(get_api_access_command('copied-create')->{name}, 'create-domain', 'packaged alias copy resolves to canonical command');
@@ -280,7 +280,7 @@ foreach my $case (@descriptions) {
 my @files = list_api_commands(['*create*.pl'], ['virtual-server']);
 is_deeply([ sort map { $_->{name} } @files ],
 	[ sort qw(copied-create create-api-account create-domain old-create older-create) ],
-	'shared catalog retains terminal commands and aliases for CLI callers');
+	'shared catalog retains account commands and aliases for master callers');
 my ($wrapped) = grep { $_->{name} eq 'wrapped' } list_api_commands();
 like($wrapped->{desc}, qr/does not update\napplications/,
 	'shared descriptions preserve source lines for CLI summaries');

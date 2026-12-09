@@ -28,10 +28,11 @@ Creating, cloning, suspending and reactivating servers through an API
 account requires Pro. Other logins and terminal commands keep their existing
 permissions.</p>
 
-<p>Root can also manage these accounts from the command line with
-<tt>create-api-account</tt>, <tt>modify-api-account</tt>,
-<tt>list-api-accounts</tt> and <tt>delete-api-account</tt>.
-Run <tt>virtualmin create-api-account --help</tt> for options.
-These commands cannot be called through the HTTP API.</p>
+<p>These accounts can also be managed with <tt>create-api-account</tt>,
+<tt>modify-api-account</tt>, <tt>list-api-accounts</tt> and
+<tt>delete-api-account</tt>, as root on the command line or by the master
+administrator through the remote API. Remote create, modify and delete requests
+must use POST. Send inline passwords in the request body over HTTPS. API accounts
+can never run these commands.</p>
 
 <footer>

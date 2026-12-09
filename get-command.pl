@@ -42,9 +42,6 @@ while(@ARGV > 0) {
 # Find the command
 $cmd || &usage("Missing --command parameter");
 $cmd =~ s/\.pl$//;
-# Do not spawn a terminal-only command to fetch its help over HTTP.
-&is_api_account_command($cmd) && &is_remote_api_request() &&
-	&usage("API account management is available only to root on the command line");
 $cmd !~ /^[a-z0-9_\-]+$/i &&
 	&usage("API command $cmd was not found");
 &require_remote_api_command();

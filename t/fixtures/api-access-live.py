@@ -18,8 +18,7 @@ password hash imports, privileged file inputs, warning badges, secret output,
 web directives, custom logs, 2FA removal, home relocation and harmless root hooks.
 --warnings-only runs just the extended permission checks on fresh domains.
 --input-validation-only checks database options and undefined custom fields.
---cli-only tests root CLI account management and checks that HTTP calls are
-rejected.
+--cli-only tests account management from the root CLI and through remote.cgi.
 --editions-only checks command permissions, direct and batch requests, and plan
 changes on GPL or Pro. It also checks forms in both themes. On GPL, it adds saved
 Pro grants to simulate a downgrade without changing the VM's license.
@@ -46,7 +45,7 @@ import urllib.parse
 import urllib.request
 
 # Build isolated fixture names and keep credentials in the guest task directory.
-task = Path(sys.argv[1])
+task = Path(sys.argv[1]).resolve()
 fixture_file = task / 'credentials.json'
 helper = task / 'api-access-account.pl'
 fixture = {
@@ -467,6 +466,13 @@ def check_editions():
               admin=not pro)
     check('Exit status: 0' in out, 'create fixture through ' +
           ('Pro API account' if pro else 'ordinary GPL master API'), out)
+    # Local account commands do not belong in the remote domain batch wrapper.
+    for command, expected in (
+            ('list-api-accounts', 'Call API account commands directly'),
+            ('list-domains', 'Would run')):
+        out = api('run-api-command', [('test', ''),
+                  ('domain', fixture['domain'] + '\n' + command)], admin=True)
+        check(expected in out, 'master batch dry run for ' + command, out)
     domain_id = json.loads(helper_call('inspect'))['domain']['id']
     save_policy(commands=basic + gated, domains=domain_id)
     # These flags stay available on GPL, with allowed-plan validation intact.
@@ -513,7 +519,7 @@ def check_editions():
 
 
 def check_account_cli(form):
-    """check_account_cli(form): test account management and terminal-only access.
+    """check_account_cli(form): test account management and master-only access.
 
     form is the administrator's account creation page. Cleanup uses the normal
     fixture helper even if the CLI fails partway through the lifecycle.
@@ -521,7 +527,7 @@ def check_account_cli(form):
     commands = ['create-api-account', 'modify-api-account',
                 'list-api-accounts', 'delete-api-account']
     check(not any('virtual-server:' + name in html.unescape(form) for name in commands),
-          'terminal-only commands are absent from the permission selector', form)
+          'account commands are absent from the permission selector', form)
     module_root = Path(helper_call('module-root').strip())
     for name in commands:
         # Help must work alone or beside other flags, without changing accounts.
@@ -562,30 +568,28 @@ def check_account_cli(form):
     result = subprocess.run(['runuser', '-u', 'nobody', '--', 'perl',
         str(module_root / 'list-api-accounts.pl')],
         capture_output=True, text=True, timeout=30)
-    check(result.returncode != 0 and 'only to root on the command line' in
+    check(result.returncode != 0 and 'must be run as root' in
           result.stdout + result.stderr, 'direct CLI rejects a non-root user')
-    # Child processes must retain the HTTP restriction even when running as root.
-    for marker in ('REQUEST_METHOD', 'VIRTUALMIN_REMOTE_API'):
-        result = subprocess.run(['perl', str(module_root / 'list-api-accounts.pl')],
-            env={**os.environ, marker: '1'}, capture_output=True, text=True, timeout=30)
-        check(result.returncode != 0 and 'only to root on the command line' in
-              result.stdout + result.stderr, 'direct CLI rejects ' + marker)
-    # Neither a master HTTP login nor an API credential may invoke these tools.
-    for admin in (True, False):
-        for name in commands:
-            out = api(name, [('help', ''), ('json', '')], admin=admin)
-            result = json.loads(out)
-            check(result['status'] == 'error' and 'command line' in result['error'],
-                  ('master' if admin else 'API account') + ' cannot invoke ' + name, out)
-        out = api('get-command', [('command', 'create-api-account')], admin=admin)
-        check('Exit status: 0' not in out, 'HTTP metadata cannot run CLI account help', out)
-    # The command catalog must distinguish root CLI access from master HTTP.
+    # A master HTTP login may run these tools; an API credential may not.
+    for name in commands:
+        out = api(name, [('help', '')], admin=True)
+        check('virtualmin ' + name in out and 'Exit status: 0' in out,
+              'master can invoke ' + name + ' over HTTP', out)
+        result = json.loads(api(name, [('help', ''), ('json', '')]))
+        check(result['status'] == 'error' and 'not allowed' in result['error'],
+              'API account cannot invoke ' + name, json.dumps(result))
+    out = api('get-command', [('command', 'create-api-account')], admin=True)
+    check('Exit status: 0' in out and '\npass\n' in out,
+          'master HTTP metadata includes account command help', out)
+    out = api('get-command', [('command', 'create-api-account')])
+    check('Exit status: 0' not in out, 'API account cannot read account command help', out)
+    # Root and master HTTP command listings both include the account tools.
     code, out = account_cli('list-commands', ['--name-only'])
     check(code == 0 and all(name in out.splitlines() for name in commands),
           'root terminal command listing includes account commands', out)
     out = api('list-commands', [('name-only', '')], admin=True)
-    check(not any(name in out for name in commands),
-          'master HTTP command listing omits account commands', out)
+    check(all(name in out.splitlines() for name in commands),
+          'master HTTP command listing includes account commands', out)
     # Editing a field must preserve permissions and account identity.
     code, out = account_cli('modify-api-account', ['--name', fixture['user'],
                                                 '--desc', '', '--disable'])
@@ -596,9 +600,9 @@ def check_account_cli(form):
     status, out = request('remote.cgi?program=list-domains')
     check(status == 200 and 'ERROR: You are not allowed to run' in out,
           'CLI disable immediately blocks API requests', out)
-    # Password files resolve relative to the invoking shell's working directory.
+    # Even a file named "0" resolves relative to the invoking shell.
     fixture['replacement_password'] = secrets.token_urlsafe(32)
-    password_file = task / 'cli-password.txt'
+    password_file = task / '0'
     try:
         password_file.write_text(fixture['replacement_password'] + '\n')
         code, out = account_cli('modify-api-account', ['--name', fixture['user'],
@@ -620,7 +624,7 @@ def check_account_cli(form):
                                 'short' if '--pass-stdin' in args else None)
         check(code != 0 and json.loads(helper_call('inspect')) == state,
               'invalid CLI edit leaves the account unchanged', out)
-    # Selecting all commands must still exclude terminal-only account tools.
+    # Selecting all commands must still exclude the account management tools.
     code, out = account_cli('modify-api-account', ['--name', fixture['user'],
                                                  '--command-mode', 'all'])
     state = json.loads(helper_call('inspect'))
@@ -634,7 +638,96 @@ def check_account_cli(form):
           'CLI deletes only the selected API account', out)
     status, out = request('remote.cgi?program=list-domains')
     check(status == 401, 'CLI deletion revokes authentication', out)
-    print('All root-only CLI account tests passed.', flush=True)
+    check_account_http()
+    print('All CLI and HTTP account management tests passed.', flush=True)
+
+
+def check_account_http():
+    """check_account_http(): manage an API account through master remote.cgi calls.
+
+    The fixture account must not exist yet. Passwords go in POST bodies.
+    """
+    # Creating an API account requires POST.
+    status, out = request('remote.cgi?program=create-api-account', admin=True)
+    check(status == 200 and 'require a POST request' in out and
+          not json.loads(helper_call('inspect'))['account_exists'],
+          'HTTP account creation requires POST', out)
+    status, out = request('remote.cgi?program=create-api-account&%70ass=placeholder',
+                          [('name', fixture['user'])], admin=True)
+    check(status == 200 and 'Send the API account password in the POST body' in out and
+          not json.loads(helper_call('inspect'))['account_exists'],
+          'HTTP rejects a password sent in the URL', out)
+    # Remote commands get no standard input, so --pass-stdin fails at once.
+    start = time.monotonic()
+    out = api('create-api-account', [('name', fixture['user']), ('pass-stdin', ''),
+              ('command', 'list-domains')], admin=True)
+    check(time.monotonic() - start < 30 and 'Exit status: 0' not in out and
+          '--pass-stdin requires the command line' in out and
+          not json.loads(helper_call('inspect'))['account_exists'],
+          'HTTP --pass-stdin fails without waiting or creating a login', out)
+    # A directly supplied password can start with dashes and contain URL punctuation.
+    fixture['password'] = '--+&=' + secrets.token_urlsafe(32)
+    out = api('create-api-account', [('name', fixture['user']),
+        ('pass', fixture['password']), ('command', 'list-domains'),
+        ('domain-mode', 'selected'), ('no-created', ''),
+        ('allowed-template', '0'), ('default-template', '0'),
+        ('allowed-plan', fixture['allowed_plan']),
+        ('default-plan', fixture['allowed_plan'])], admin=True)
+    check('Exit status: 0' in out and 'created successfully' in out,
+          'master creates an API account over HTTP', out)
+    state = json.loads(helper_call('inspect'))
+    check(state['noconfig'] == '1' and state['api_commands'] == 'virtual-server:list-domains',
+          'HTTP creation saves the restricted role', json.dumps(state))
+    check('Exit status: 0' in api('list-domains'), 'HTTP-created credential authenticates')
+    # Listings over HTTP show the policy without credentials.
+    out = api('list-api-accounts', [('name', fixture['user']), ('multiline', '')], admin=True)
+    check('virtual-server:list-domains' in out and '$6$' not in out and
+          '[redacted]' not in out, 'master lists account details over HTTP', out)
+    # Structured results must contain account details or just names as requested.
+    params = [('name', fixture['user']), ('json', '')]
+    result = json.loads(api('list-api-accounts', params, admin=True))
+    check(result['data'][0]['name'] == fixture['user'] and
+          result['data'][0]['values'].get('commands') == ['virtual-server:list-domains'],
+          'JSON listing returns the account and its permissions')
+    result = json.loads(api('list-api-accounts', params + [('name-only', '')], admin=True))
+    check(result['data'] == [fixture['user']], 'JSON name-only listing returns names')
+    out = api('list-api-accounts', [('name', fixture['user'] + '\n--help')], admin=True)
+    check('Exit status: 0' not in out and 'API account no longer exists' in out,
+          'an HTTP account name is passed as one value', out)
+    # URL punctuation is kept, and an empty description clears the field.
+    for description in ('Billing & reports = 100%', ''):
+        out = api('modify-api-account', [('name', fixture['user']),
+                  ('desc', description)], admin=True)
+        saved = json.loads(helper_call('inspect'))['description'] or ''
+        check('Exit status: 0' in out and saved == description,
+              'HTTP edit saves the supplied description', out)
+    # A replacement password sent over HTTP revokes the old one.
+    old = fixture['password']
+    fixture['password'] = secrets.token_urlsafe(32)
+    out = api('modify-api-account', [('name', fixture['user']),
+        ('pass', fixture['password'])], admin=True)
+    check('Exit status: 0' in out, 'master rotates a password over HTTP', out)
+    status, out = request('remote.cgi?program=list-domains', password=old)
+    check(status == 401, 'HTTP password rotation revokes the old password', out)
+    check('Exit status: 0' in api('list-domains'), 'HTTP replacement password authenticates')
+    # Short passwords are refused without changing the account.
+    out = api('modify-api-account', [('name', fixture['user']), ('pass', '--help')],
+              admin=True)
+    check('at least 24 characters' in out and 'Exit status: 0' not in out and
+          json.loads(helper_call('inspect')) == state and
+          'Exit status: 0' in api('list-domains'),
+          'short HTTP password leaves the account unchanged', out)
+    # An API account cannot change its own policy or password.
+    out = api('modify-api-account', [('name', fixture['user']),
+        ('command-mode', 'all')])
+    check('Exit status: 0' not in out and json.loads(helper_call('inspect')) == state,
+          'API account cannot widen its own access', out)
+    # Deletion over HTTP removes the login.
+    out = api('delete-api-account', [('name', fixture['user'])], admin=True)
+    check('Exit status: 0' in out and not json.loads(helper_call('inspect'))['account_exists'],
+          'master deletes an API account over HTTP', out)
+    status, out = request('remote.cgi?program=list-domains')
+    check(status == 401, 'HTTP deletion revokes authentication', out)
 
 
 def check_option_ui(extra_entries):

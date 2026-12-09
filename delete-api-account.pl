@@ -4,8 +4,8 @@
 
 Deletes a dedicated API account without deleting its virtual servers.
 
-This command is available only to root on the command line. It cannot be
-called through the HTTP API or delegated to an API account.
+Only root on the command line, or the master administrator through the remote
+API using POST, can run this command. It cannot be granted to an API account.
 
 Run C<virtualmin delete-api-account --help> for supported options.
 
@@ -13,6 +13,6 @@ Run C<virtualmin delete-api-account --help> for supported options.
 
 package virtual_server;
 use File::Basename ();
-# Load the shared terminal-only guard before initializing Webmin.
+# Load the shared entry point, which also checks the caller's access.
 require(File::Basename::dirname(__FILE__).'/api-account-cli.pl');
 &api_account_cli('delete', \@ARGV);

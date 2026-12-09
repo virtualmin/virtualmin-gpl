@@ -4,8 +4,8 @@
 
 Creates a dedicated API account.
 
-This command is available only to root on the command line. It cannot be
-called through the HTTP API or delegated to an API account.
+Only root on the command line, or the master administrator through the remote
+API using POST, can run this command. It cannot be granted to an API account.
 
 Run C<virtualmin create-api-account --help> for supported options.
 
@@ -14,8 +14,12 @@ On Virtualmin Pro, allow a billing script to create virtual servers:
   virtualmin create-api-account --name billing-api \
       --passfile /root/billing-api.pass --command create-domain
 
-The password must be at least 24 characters long. Use C<--passfile> to read it
-from a file, or C<--pass-stdin> to read it from standard input.
+The password must be at least 24 characters long. Use C<--pass> to give it
+directly, C<--passfile> to read it from a file on the server, or C<--pass-stdin>
+to read it from standard input. On the command line, prefer the last two,
+because they keep the password out of the process list and shell history.
+Through the remote API, send C<pass> in the POST body or give C<passfile> an
+absolute path. C<--pass-stdin> works only on the command line.
 
 New accounts start enabled with no command permissions. All virtual servers,
 templates and plans are allowed for any commands you grant.
@@ -33,6 +37,6 @@ available on GPL. These restrictions do not change root's terminal access.
 
 package virtual_server;
 use File::Basename ();
-# Load the shared terminal-only guard before initializing Webmin.
+# Load the shared entry point, which also checks the caller's access.
 require(File::Basename::dirname(__FILE__).'/api-account-cli.pl');
 &api_account_cli('create', \@ARGV);

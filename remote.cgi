@@ -23,9 +23,6 @@ if (&webmin_user_api_only() eq 'virtual-server/remote.cgi' &&
     !&is_api_access_user()) {
 	&api_error($text{'remote_ecannot'});
 	}
-# A master HTTP login cannot invoke terminal-only account management either.
-&is_api_account_command($in{'program'}) &&
-	&api_error($text{'remote_eclionly'});
 # Some commands require Virtualmin Pro for API accounts.
 if (&is_api_access_user() && !$access{'api_disabled'}) {
 	# Check the command behind each alias.
@@ -63,9 +60,21 @@ $main::virtualmin_remote_api = 1;
 $ENV{'VIRTUALMIN_REMOTE_API'} = 1;
 ($cmd, $dir, $mod) = &resolve_remote_api_command($in{'program'});
 $cmd || &api_error(&text('remote_eprogram2', $in{'program'}));
-if ($format && !defined($in{'simple-multiline'})) {
-	# Always force multiline format, as JSON output makes no sense
-	# without it
+# Account changes require POST. Send inline passwords in the request body.
+my $account_command = &is_api_account_command($in{'program'});
+my $account_list = $account_command && $in{'program'} =~ /^list-/;
+if ($account_command && !$account_list) {
+	$ENV{'REQUEST_METHOD'} eq 'POST' || &api_error($text{'apiaccess_epost'});
+	foreach my $pair (split(/&/, $ENV{'QUERY_STRING'})) {
+		# ReadParse merges query and body fields, losing their source.
+		my ($name) = split(/=/, $pair, 2);
+		&api_error($text{'remote_epassbody'}) if (&un_urlize($name) eq 'pass');
+		}
+	}
+if ($format && !defined($in{'simple-multiline'}) &&
+    !($account_list && exists($in{'name-only'}))) {
+	# Pass the multiline flag to account listings as well as the converter.
+	push(@in, 'multiline=') if ($account_list && !exists($in{'multiline'}));
 	$in{'multiline'} = '';
 	}
 
@@ -96,7 +105,13 @@ else {
 		$i = &un_urlize($i);
 		$v = &un_urlize($v);
 		next if ($i eq "program" || $i eq $format);
-		if ($v eq "") {
+		if ($account_command) {
+			# Each submitted field supplies one option. Password and
+			# description fields also keep empty values for validation.
+			push(@args, "--$i");
+			push(@args, $v) if ($v ne '' || $i eq 'pass' || $i eq 'desc');
+			}
+		elsif ($v eq "") {
 			# Empty values represent flags without an argument.
 			push(@args, "--$i");
 			}

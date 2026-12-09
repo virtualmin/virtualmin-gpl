@@ -32,10 +32,6 @@ sub parse_common_cli_flags { }
 sub master_admin { !$ENV{'TEST_API'} }
 # is_api_access_user(): select dedicated-account help when the case requests it.
 sub is_api_access_user { $ENV{'TEST_API'} }
-# is_api_account_command(name): fixture commands have no terminal-only rule.
-sub is_api_account_command { 0 }
-# is_remote_api_request(): mark dedicated-account cases as HTTP requests.
-sub is_remote_api_request { $ENV{'TEST_API'} }
 # can_remote_as_user(name): the Pro fixture command has an explicit grant.
 sub can_remote_as_user { 1 }
 # get_api_access_command(name): resolve the fixture stored only in the Pro folder.

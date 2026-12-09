@@ -59,7 +59,7 @@ return $cmd;
 }
 
 # is_api_account_command(command)
-# Identifies root-only account commands by name or script path.
+# Identifies commands that create, modify, delete or list API accounts.
 sub is_api_account_command
 {
 my ($cmd) = @_;
@@ -67,19 +67,8 @@ $cmd = &normalize_api_command_name($cmd);
 return $cmd =~ /^(?:(?:create|modify|delete)-api-account|list-api-accounts)\.pl$/;
 }
 
-# is_remote_api_request()
-# Recognizes HTTP requests and their children. The API environment marker
-# survives CGI environment cleanup when a request spawns another command.
-sub is_remote_api_request
-{
-return $main::virtualmin_remote_api || $ENV{'VIRTUALMIN_REMOTE_API'} ||
-	$ENV{'REQUEST_METHOD'} || $ENV{'GATEWAY_INTERFACE'} ||
-	$main::webmin_script_type eq 'web';
-}
-
 # api_command_unavailable_message(command)
-# Returns a user-facing message if some API command is unavailable in this
-# edition, or undef if it should be runnable.
+# Returns a message for a Pro-only command on GPL, or undef otherwise.
 sub api_command_unavailable_message
 {
 my ($cmd) = @_;
@@ -818,9 +807,6 @@ return @rv;
 sub can_remote
 {
 my ($program) = @_;
-# Terminal-only commands must never be offered to an HTTP caller.
-return 0 if (&is_api_account_command($program) &&
-	(&is_remote_api_request() || !&master_admin()));
 # API accounts use explicit grants instead of the legacy owner command list.
 return &api_access_can_command($program) if ($access{'api_id'});
 return &master_admin() || &can_remote_as_user($program);

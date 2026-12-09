@@ -4,8 +4,8 @@
 
 Updates a dedicated API account.
 
-This command is available only to root on the command line. It cannot be
-called through the HTTP API or delegated to an API account.
+Only root on the command line, or the master administrator through the remote
+API using POST, can run this command. It cannot be granted to an API account.
 
 Run C<virtualmin modify-api-account --help> for supported options.
 
@@ -19,7 +19,9 @@ To disable the account:
 
   virtualmin modify-api-account --name billing-api --disable
 
-Use C<--passfile> or C<--pass-stdin> to change the password.
+Use C<--pass>, C<--passfile> or C<--pass-stdin> to change the password.
+Through the remote API, send C<pass> in the POST body or give C<passfile> an
+absolute path. C<--pass-stdin> works only on the command line.
 Use C<--desc ""> to clear the description.
 
 C<--command-mode include> without any C<--command> options removes all command
@@ -29,6 +31,6 @@ permissions.
 
 package virtual_server;
 use File::Basename ();
-# Load the shared terminal-only guard before initializing Webmin.
+# Load the shared entry point, which also checks the caller's access.
 require(File::Basename::dirname(__FILE__).'/api-account-cli.pl');
 &api_account_cli('modify', \@ARGV);

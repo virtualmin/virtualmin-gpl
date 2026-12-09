@@ -1,26 +1,27 @@
-# Shared entry point for root-only API account commands. Load before Webmin.
+# Shared entry point for the API account commands, run from the command line
+# or through remote.cgi.
 package virtual_server;
 use Cwd ();
 use File::Basename ();
 use File::Spec ();
 
-# Reject HTTP and in-process dispatch before reading configuration or passwords.
-# Both UIDs must be root; Webmin initialization must not promote a setuid caller.
-if ($< != 0 || $> != 0 || $module_name ||
-    $main::virtualmin_remote_api || $ENV{'VIRTUALMIN_REMOTE_API'} ||
-    $ENV{'REQUEST_METHOD'} || $ENV{'GATEWAY_INTERFACE'} ||
-    $ENV{'SCRIPT_NAME'} || $main::webmin_script_type eq 'web') {
-	die "API account management is available only to root on the command line\n";
-	}
-# Keep the caller's directory so relative password paths still work.
+# Resolve relative password files from the shell's directory. Remote calls run
+# in the module directory, so they need an absolute path.
 my $api_account_cli_cwd = $ENV{'WRAPPER_ORIGINAL_PWD'} || Cwd::getcwd();
-$main::no_acl_check++;
-$ENV{'WEBMIN_CONFIG'} ||= '/etc/webmin';
-$ENV{'WEBMIN_VAR'} ||= '/var/webmin';
-chdir(File::Basename::dirname(__FILE__)) || die "Cannot enter module directory: $!\n";
-# Webmin needs an absolute script path even when Perl was given a relative one.
-$0 = Cwd::getcwd().'/'.File::Basename::basename($0);
-require './virtual-server-lib.pl';
+if (!$module_name) {
+	# Require both UIDs to be root before enabling the CLI's ACL bypass.
+	$< == 0 && $> == 0 ||
+		die "API account commands must be run as root\n";
+	$main::no_acl_check++;
+	$ENV{'WEBMIN_CONFIG'} ||= '/etc/webmin';
+	$ENV{'WEBMIN_VAR'} ||= '/var/webmin';
+	chdir(File::Basename::dirname(__FILE__)) ||
+		die "Cannot enter module directory: $!\n";
+	# Webmin needs an absolute script path even when Perl was given a
+	# relative one.
+	$0 = Cwd::getcwd().'/'.File::Basename::basename($0);
+	require './virtual-server-lib.pl';
+	}
 
 # api_account_cli(action, &args)
 # Runs create, modify, delete or list. args is an argv arrayref.
@@ -28,23 +29,22 @@ require './virtual-server-lib.pl';
 sub api_account_cli
 {
 my ($action, $args) = @_;
-# Require root and a master role after Webmin loads, including for help.
-$< == 0 && $> == 0 && !&is_remote_api_request() && &master_admin() ||
-	die "API account management is available only to root on the command line\n";
-if (grep { $_ eq '--help' } @$args) {
-	# Show help before validating other options or reading a password.
-	&api_account_cli_usage($action);
-	return;
-	}
+# Require a master role after Webmin loads, including for help.
+&master_admin() ||
+	die "API account management requires the master administrator\n";
 eval {
 	my $opts = &parse_api_account_cli($action, $args);
-	if ($action eq 'list') {
+	if ($opts->{'help'}) {
+		# Help returns without loading or changing an account.
+		&api_account_cli_usage($action);
+		}
+	elsif ($action eq 'list') {
 		# Listing never returns password hashes or session data.
 		&list_api_accounts_cli($opts);
 		}
 	else {
 		# Changes use the same validation and account lock as the UI.
-		if ($opts->{'passfile'} || $opts->{'pass_stdin'}) {
+		if (exists($opts->{'passfile'}) || $opts->{'pass_stdin'}) {
 			# Read the password before taking the account lock.
 			local *PASSFILE;
 			my $fh = \*PASSFILE;
@@ -84,11 +84,13 @@ if ($@) {
 # parse_api_account_cli(action, &args)
 # Parses an argv arrayref for create, modify, delete or list into a hashref.
 # Rejects unknown flags and repeated scalar options; list options may repeat.
+# Returns { help => 1 } as soon as it reaches --help.
 sub parse_api_account_cli
 {
 my ($action, $args) = @_;
 # Map value options to the fields used when building the saved policy.
-my %values = (name => 'name', desc => 'desc', passfile => 'passfile',
+my %values = (name => 'name', desc => 'desc', pass => 'password',
+	passfile => 'passfile',
 	command => 'commands', 'command-mode' => 'command_mode',
 	domain => 'domains', 'domain-mode' => 'domain_mode',
 	'allowed-template' => 'templates', 'template-mode' => 'template_mode',
@@ -105,12 +107,16 @@ my %opts;
 my @args = @$args;
 while (@args) {
 	my $arg = shift(@args);
+	# A --help that follows --pass is the password, not a request for help.
+	return { help => 1 } if ($arg eq '--help');
 	$arg =~ s/^--// || die "Expected an option beginning with --\n";
 	my ($key, $value);
 	if ($values{$arg}) {
-		# Values cannot consume the next switch accidentally.
+		# Only a password may start with two dashes. Other values must not
+		# swallow the next option, such as --desc followed by --disable.
 		$key = $values{$arg};
-		@args && $args[0] !~ /^--/ || die "Missing value for --$arg\n";
+		@args && ($arg eq 'pass' || $args[0] !~ /^--/) ||
+			die "Missing value for --$arg\n";
 		$value = shift(@args);
 		}
 	elsif ($flags{$arg}) {
@@ -143,14 +149,23 @@ while (@args) {
 # Check requirements that depend on the complete set of supplied options.
 ($action eq 'list' || $opts{'name'}) || die "Missing --name\n";
 !($opts{'nameonly'} && $opts{'multiline'}) || die "Choose --name-only or --multiline\n";
-!(exists($opts{'passfile'}) && $opts{'pass_stdin'}) ||
-	die "Choose --passfile or --pass-stdin\n";
+(grep { exists($opts{$_}) } qw(password passfile pass_stdin)) <= 1 ||
+	die "Choose one of --pass, --passfile or --pass-stdin\n";
+if ($opts{'pass_stdin'} && $main::virtualmin_remote_api) {
+	# A remote request cannot supply standard input to the command.
+	die "--pass-stdin requires the command line. Use --pass or --passfile over the remote API.\n";
+	}
 if (exists($opts{'passfile'})) {
 	# Reject an empty path instead of silently keeping the old password.
 	length($opts{'passfile'}) || die "Missing password filename\n";
+	# Only the local command has a caller's working directory.
+	!$main::virtualmin_remote_api ||
+		File::Spec->file_name_is_absolute($opts{'passfile'}) ||
+		die "Remote --passfile requires an absolute path\n";
 	}
-$action ne 'create' || $opts{'passfile'} || $opts{'pass_stdin'} ||
-	die "Creating an account requires --passfile or --pass-stdin\n";
+$action ne 'create' || exists($opts{'password'}) || exists($opts{'passfile'}) ||
+	$opts{'pass_stdin'} ||
+	die "Creating an account requires --pass, --passfile or --pass-stdin\n";
 return \%opts;
 }
 
@@ -196,7 +211,7 @@ if (exists($opts->{'commands'}) || exists($opts->{'command_mode'})) {
 	foreach my $name (@{$opts->{'commands'} || []}) {
 		my $entry = &get_api_access_command($name);
 		my $key = $keys{$name} ? $name : $entry ? $entry->{'key'} : undef;
-		$key || die "Unknown or terminal-only command: $name\n";
+		$key || die "Unknown or master-only command: $name\n";
 		push(@keys, $key);
 		}
 	$in{'commands'} = join(' ', @keys);
@@ -286,7 +301,8 @@ my ($action) = @_;
 my $command = $action eq 'list' ? 'list-api-accounts' : "$action-api-account";
 # Align continuation lines with the first option, as in other CLI help.
 my $indent = ' ' x length("virtualmin $command ");
-print "Manage API accounts as root from the command line only.\n\n";
+print "Manage API accounts as root, or as the master administrator through the\n";
+print "remote API.\n\n";
 print "virtualmin $command ", $action eq 'list' ? '[--name username]' : '--name username', "\n";
 if ($action eq 'list') {
 	# Lists have no account-setting options.
@@ -296,7 +312,7 @@ elsif ($action ne 'delete') {
 	# Create and modify share the same permission and password options.
 	print $indent, "[--desc text]\n";
 	print $indent, "[--enable | --disable]\n";
-	print $indent, "[--passfile path | --pass-stdin]\n";
+	print $indent, "[--pass password | --passfile path | --pass-stdin]\n";
 	# Keep command and virtual server selection modes independent.
 	print $indent, "[--command name]*\n";
 	print $indent, "[--command-mode include|exclude|all]\n";
@@ -311,8 +327,13 @@ elsif ($action ne 'delete') {
 	print $indent, "[--plan-mode selected|all]\n";
 	print $indent, "[--default-plan name|id]\n\n";
 	# Explain creation defaults and how omitted options behave during edits.
-	print "Creating an account requires --passfile or --pass-stdin.\n\n";
-	print "New accounts use the API Access page defaults, with no commands allowed.\n\n";
+	print "Use one password option when creating an account or changing its password.\n";
+	print "On the command line, prefer --passfile or --pass-stdin. They keep the\n";
+	print "password out of the process list and shell history.\n";
+	print "Through the remote API, send pass in the POST body or give passfile an\n";
+	print "absolute path. --pass-stdin works only on the command line.\n\n";
+	print "New accounts start enabled, with no command permissions. All servers,\n";
+	print "templates and plans are allowed for any commands you grant.\n\n";
 	print "When editing, settings you leave out stay unchanged. Lists you supply\n";
 	print "replace the saved lists. Repeat options marked with * to select more items.\n\n";
 	print "A mode without its list does not reuse the saved selection. For example:\n";

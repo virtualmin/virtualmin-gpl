@@ -129,6 +129,8 @@ for my $command (@gated) {
 # Explicit Pro grants must fail before creating an account or writing ACLs.
 my $name = 'api-edition-fixture-93457';
 my $before = $writes || 0;
+eval { save_api_access_accounts({ new => 1, name => "$name\n" }) };
+is($@, $text{apiaccess_ename}."\n", 'a trailing newline is invalid in a login name');
 like(save_cli('create', { name => $name, password => 'x' x 32,
     commands => ['create-domain'] }), qr/requires Virtualmin Pro/,
     'GPL rejects a new account with an explicit Pro grant');
