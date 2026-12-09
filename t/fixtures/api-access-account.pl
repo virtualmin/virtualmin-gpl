@@ -1,12 +1,12 @@
 #!/usr/bin/perl
-# api-access-account.pl(mode, fixture-file)
+# api-access-account.pl(mode, fixture-file, [database])
 # Runs fixture operations using the driver's mode-0600 JSON file.
 # Requires a disposable VM. API_TEST_WEBMIN_ROOT overrides /usr/share/webmin.
 # Modes: setup, catalog, make-alias, module-root, inspect, block-policy,
 # unblock-policy, edition-info, seed-pro-grants, make-pro-alias,
 # theme-authentic, theme-gray, clear-policy, restore-policy, inspect-options,
 # seed-options-2fa, seed-options-hash, drift-options-quota, inspect-warning,
-# overlapping-edit, accounts-only, restore-accounts-only,
+# database-defaults, overlapping-edit, accounts-only, restore-accounts-only,
 # and cleanup.
 
 use strict;
@@ -87,6 +87,13 @@ elsif ($mode eq 'overlapping-edit') {
 	# Disabling the account must preserve that newer description.
 	&virtual_server::api_account_cli('modify', [ '--name', $fixture->{user},
 	                                            '--disable' ]);
+	}
+elsif ($mode eq 'database-defaults') {
+	# Read the new database's defaults through the domain's MySQL connection.
+	my $d = &get_domain_by('dom', $fixture->{domain}) or die "Missing fixture domain";
+	my $result = &execute_dom_sql($d, $ARGV[2],
+		'select @@character_set_database, @@collation_database');
+	print encode_json($result->{'data'}->[0]);
 	}
 elsif ($mode eq 'seed-pro-grants') {
 	# Simulate a downgrade or hand-edited ACL on this fixture account only.

@@ -72,9 +72,9 @@ admin_opener = urllib.request.build_opener(
     urllib.request.HTTPCookieProcessor(admin_cookies))
 
 
-def helper_call(mode):
-    """helper_call(mode): run a fixture operation and return its stdout."""
-    result = subprocess.run(['perl', str(helper), mode, str(fixture_file)],
+def helper_call(mode, *args):
+    """Run a fixture operation with its arguments and return its stdout."""
+    result = subprocess.run(['perl', str(helper), mode, str(fixture_file), *args],
                             capture_output=True, text=True, timeout=60)
     if result.returncode:
         # Subprocess errors may contain fixture secrets, so redact them first.
@@ -1260,13 +1260,9 @@ def check_warning_permissions(validation_only=False):
     match = re.search(r'Database (\S+) created successfully', out)
     check(match is not None, 'database creation reports its actual prefixed name', out)
     database = match.group(1)
-    # The generated name is verified before using it in a read-only SQL query.
     check(re.fullmatch(r'[A-Za-z0-9_]+', database) is not None, 'fixture database name is safe')
-    result = subprocess.run(['mysql', '-N', '-e',
-        "SELECT DEFAULT_CHARACTER_SET_NAME, DEFAULT_COLLATION_NAME "
-        "FROM information_schema.SCHEMATA WHERE SCHEMA_NAME='" + database + "'"],
-        capture_output=True, text=True, check=True, timeout=30)
-    check(result.stdout.strip() == 'utf8mb4\tutf8mb4_unicode_ci',
+    defaults = json.loads(helper_call('database-defaults', database))
+    check(defaults == ['utf8mb4', 'utf8mb4_unicode_ci'],
           'new database uses the requested charset and collation')
     # The option grant must not authorize a different target domain.
     out = api('create-database', [('domain', fixture['outside']), ('type', 'mysql'),
