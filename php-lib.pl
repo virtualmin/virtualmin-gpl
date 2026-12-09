@@ -2632,7 +2632,7 @@ foreach my $p (@ports) {
 	my @new = grep { !/" VIRTUALMIN_FCGI_SOCKET_LIMIT 1$/ } @old;
 	push(@new, $rule) if ($rule);
 	# Avoid rewriting the file when the rule is already current.
-	next if ("@old" eq "@new");
+	next if (join(" ", @old) eq join(" ", @new));
 	&apache::save_directive("ProxyFCGISetEnvIf", \@new, $vconf, $conf);
 	&flush_file_lines($virt->{'file'});
 	$changed = 1;
