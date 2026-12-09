@@ -22,6 +22,9 @@ C<modify-domain-bandwidth> permits C<--bw>, C<--bw-disable> and C<--bw-no-disabl
 C<modify-domain-protection> permits C<--protected> and C<--unprotected>.
 C<modify-domain-quotas-reapply> permits C<--apply-all-quotas> to reapply saved
 domain and mailbox quotas. It does not permit changing quota values.
+C<modify-domain-ip> permits changes to the server's IPv4 and IPv6 addresses.
+C<modify-domain-plan-features> permits C<--plan-features>. Removing features
+can delete data such as databases.
 C<modify-domain-user> permits C<--user>. The new username cannot match an
 existing Unix or Webmin login. C<modify-domain-reseller>,
 C<modify-domain-jail>, C<modify-domain-database-server> and
@@ -371,10 +374,10 @@ while(@ARGV > 0) {
 		$planapply = 1 if ($a eq "--apply-plan");
 		}
 	elsif ($a eq "--plan-features") {
-		# API callers may request features from the permitted plan.
-		$is_master || &is_api_access_user() ||
+		# Applying plan features can remove services and their data.
+		$is_master || &api_access_can_option('modify-domain-plan-features') ||
 			&usage("--plan-features requires the master administrator ".
-			       "or a dedicated API account");
+			       "or modify-domain-plan-features permission");
 		$planfeatures = 1;
 		}
 	elsif ($a eq "--add-exclude") {
@@ -574,6 +577,26 @@ if ($dom->{'reseller'} && defined(&get_reseller)) {
 		}
 	}
 
+# Plans can only be used with top-level servers
+if ($plan) {
+	if (&is_api_access_user()) {
+		# Apply the new plan's limits instead of keeping old quotas.
+		&can_use_plan($plan) || &usage("The selected plan is not permitted");
+		$planapply = 1;
+		}
+	$dom->{'parent'} && &usage("--plan can only be used with top ".
+				   "level virtual servers");
+	}
+
+# Check the plan's private IP setting before allocating or changing an address.
+if (&is_api_access_user() && (defined($ip) || defined($ip6))) {
+	# Both address families use the same plan setting.
+	local $api_access_domain = $plan ?
+		{ %$dom, 'plan' => $plan->{'id'} } : $dom;
+	&can_use_feature('virt') ||
+		&usage("The customer's plan does not allow private IP addresses");
+	}
+
 # Validate IP change options
 if ($ip && $dom->{'alias'}) {
 	&usage("An IP address cannot be added to an alias domain");
@@ -651,22 +674,14 @@ if (defined($template)) {
 	$dom->{'template'} = $template;
 	}
 
-# Plans can only be used with top-level servers
-if ($plan) {
-	if (&is_api_access_user()) {
-		# Apply the new plan's limits instead of keeping old quotas.
-		&can_use_plan($plan) || &usage("The selected plan is not permitted");
-		$planapply = 1;
-		}
-	$dom->{'parent'} && &usage("--plan can only be used with top ".
-				 "level virtual servers");
-	}
-
 # Make sure plan specifies features
 if ($planfeatures) {
 	$dom->{'parent'} && &usage("--plan-features can only be used with top ".
 				 "level virtual servers");
 	$plan ||= &get_plan($dom->{'plan'});
+	# Reapplying the current plan needs the same access as selecting a new one.
+	&is_api_access_user() && !&can_use_plan($plan) &&
+		&usage("The selected plan is not permitted");
 	$plan->{'featurelimits'} eq 'none' &&
 		&usage("--plan-features cannot be used if the plan has ".
 		       "no features");

@@ -110,11 +110,28 @@ my @plans = (
 	$api_access_domain = $domains{2};
 	ok(can_use_feature('web'), 'API child uses the parent plan');
 	ok(!can_use_feature('unix'), 'forced feature cannot bypass the API customer plan');
+	{
+		# Plans store one virtual IP feature for both address families.
+		local $main::api_access_command = { name => 'create-domain' };
+		local *api_access_can_option = sub { return $_[0] eq 'create-domain-ip'; };
+		ok(!can_use_feature('virt6'), 'the IP grant still needs the parent plan');
+		local $plans[0]->{featurelimits} = 'web virt';
+		ok(can_use_feature('virt6'), 'the parent plan permits a virtual IPv6 address');
+	}
 	$api_access_domain = $domains{4};
 	ok(!can_use_feature('web'), 'missing customer plan denies the API feature');
 	# Without plan limits, access still depends on feature permissions.
 	$api_access_domain = $domains{3};
 	ok(can_use_feature('web'), 'empty plan feature list preserves granted capability');
+	{
+		# usage(message): capture a denied feature without exiting the test.
+		local *usage = sub { die $_[0]."\n"; };
+		require_remote_api_features([ $domains{2}, $domains{3} ], 'web');
+		pass('bulk feature check accepts targets with allowed plans');
+		eval { require_remote_api_features([ $domains{2}, $domains{3} ], 'unix') };
+		like($@, qr/unix feature is not permitted/, 'each target needs permission');
+		is($api_access_domain, $domains{3}, 'bulk feature check restores the target context');
+	}
 	$access{feature_web} = 0;
 	ok(!can_use_feature('web'), 'API feature still needs its capability');
 	$api_access_domain = undef;

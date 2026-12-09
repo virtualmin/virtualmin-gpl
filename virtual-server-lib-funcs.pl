@@ -3365,9 +3365,16 @@ if ($access{'api_id'} && $api_access_domain) {
 	my $plan = &get_plan($d->{'plan'});
 	# A missing plan cannot authorize any feature.
 	return 0 if (!$plan);
-	# A nonempty feature list also limits forced features for API accounts.
+	# Plans use the same virtual IP permission for IPv4 and IPv6.
+	my $plan_feature = $f eq 'virt6' ? 'virt' : $f;
 	return 0 if ($plan->{'featurelimits'} &&
-		!&api_access_contains($plan->{'featurelimits'}, $f));
+		!&api_access_contains($plan->{'featurelimits'}, $plan_feature));
+	}
+# API accounts select addresses through the current command's IP grant.
+# Virtual IPs are not in the ordinary list of account feature permissions.
+if (($f eq 'virt' || $f eq 'virt6') && $api_access_command &&
+    &api_access_can_option($api_access_command->{'name'}.'-ip')) {
+	return 1;
 	}
 # Master administrators can use any feature.
 return 1 if (&master_admin());

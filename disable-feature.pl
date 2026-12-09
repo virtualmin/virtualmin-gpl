@@ -91,8 +91,10 @@ if ($dnssub) {
 	@doms = &expand_dns_subdomains(\@doms);
 	}
 @doms = &get_remote_api_domains(\@doms, $all_doms);
+&require_remote_api_features(\@doms, keys %feature, keys %plugin);
 
-# Disconnecting existing objects requires an explicit API grant
+# Non-master callers need permission for each feature. Detaching existing
+# objects also requires the extra API grant.
 if (!&master_admin()) {
 	$disassociate && !&api_access_can_option('disable-feature-disassociate') &&
 		&usage("--disassociate requires the master administrator ".

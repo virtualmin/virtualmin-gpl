@@ -802,6 +802,21 @@ foreach my $d (@rv) {
 return @rv;
 }
 
+# require_remote_api_features(&domains, features...)
+# Checks each target's plan before an API account changes any features.
+sub require_remote_api_features
+{
+my ($domains, @features) = @_;
+return if (!&is_api_access_user());
+foreach my $domain (@$domains) {
+	local $api_access_domain = $domain;
+	foreach my $feature (@features) {
+		&can_use_feature($feature) ||
+			&usage("The $feature feature is not permitted by the customer's plan");
+		}
+	}
+}
+
 # can_remote(program-name)
 # Checks whether the current user may run the named API command.
 sub can_remote

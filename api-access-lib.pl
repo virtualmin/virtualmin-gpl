@@ -127,6 +127,18 @@ foreach my $option (
 	  'database_server', 1 ],
 	[ 'modify-domain', 'passfile', 0, [ '--passfile' ],
 	  'passfile', 1 ],
+	# Address changes can alter interfaces shared by the whole host.
+	[ 'modify-domain', 'ip', 0, [
+	  '--ip', '--no-ip', '--allocate-ip', '--default-ip', '--shared-ip',
+	  '--ip6', '--no-ip6', '--allocate-ip6', '--default-ip6', '--shared-ip6' ],
+	  'ip', 1 ],
+	[ 'create-domain', 'ip', 0, [
+	  '--ip', '--ip-already', '--allocate-ip', '--shared-ip',
+	  '--ip6', '--ip6-already', '--allocate-ip6', '--shared-ip6' ],
+	  'ip', 1 ],
+	[ 'clone-domain', 'ip', 0, [ '--ip', '--ip-already' ], 'ip', 1 ],
+	[ 'modify-domain', 'plan-features', 1, [ '--plan-features' ],
+	  'plan_features', 1 ],
 	# Password file inputs read as root, regardless of the target account.
 	[ 'create-user', 'passfile', 0, [ '--passfile' ],
 	  'passfile', 1 ],

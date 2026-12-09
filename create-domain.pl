@@ -804,6 +804,12 @@ if ($is_api && !$parent) {
 	my ($left, undef, $max) = &count_domains('realdoms');
 	$left == 0 && &usage("The maximum of $max virtual servers has been reached");
 	}
+if ($is_api && ($virt || $virt6) && !$alias) {
+	# Check the selected plan for a top-level server or the parent's plan
+	# for a sub-server. Aliases use their target's address.
+	&require_remote_api_features([ $parent || { 'plan' => $plan->{'id'} } ],
+				     'virt');
+	}
 
 # Allow user and group names
 if (!$parent) {

@@ -92,6 +92,12 @@ my $dnerr = &valid_domain_name($newdomain);
 $d = &get_remote_api_domain("dom", $domain);
 $d || usage("Virtual server $domain does not exist.");
 if (&is_api_access_user()) {
+	# Cloning a private address allocates a new one even without --ip.
+	if ($d->{'virt'} || $d->{'virt6'}) {
+		&api_access_can_option('clone-domain-ip') ||
+			&usage("Cloning private IP addresses requires clone-domain-ip permission");
+		&require_remote_api_features([ $d ], 'virt');
+		}
 	# The source must use a template and plan this API account may select.
 	&can_use_template(&get_template($d->{'template'})) &&
 	    &can_use_plan(&get_plan($d->{'plan'})) ||

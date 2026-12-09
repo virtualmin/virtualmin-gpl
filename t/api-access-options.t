@@ -16,7 +16,7 @@ do "$FindBin::Bin/../api-access-lib.pl" or die $@ || $!;
 # Provide executable fixture commands without initializing the host's Webmin.
 my $dir = tempdir(CLEANUP => 1);
 my $provider = $module_name;
-my @parents = qw(create-admin create-database create-domain create-user
+my @parents = qw(clone-domain create-admin create-database create-domain create-user
 	delete-domain delete-script disable-feature enable-feature
 	generate-acme-cert install-cert install-script list-admins
 	list-certs list-domains list-scripts list-users
@@ -83,6 +83,15 @@ $options{'modify-domain-reseller'} = [ 'modify-domain', 0, '--reseller', '--add-
 $options{'modify-domain-jail'} = [ 'modify-domain', 1, '--enable-jail', '--disable-jail', '--copy-jail' ];
 $options{'modify-domain-database-server'} = [ 'modify-domain', 0, '--mysql-server' ];
 $options{'modify-domain-passfile'} = [ 'modify-domain', 0, '--passfile' ];
+# Host address changes are server-wide. Plan features can remove domain data.
+$options{'create-domain-ip'} = [ 'create-domain', 0, qw(
+	--ip --ip-already --allocate-ip --shared-ip
+	--ip6 --ip6-already --allocate-ip6 --shared-ip6) ];
+$options{'clone-domain-ip'} = [ 'clone-domain', 0, '--ip', '--ip-already' ];
+$options{'modify-domain-ip'} = [ 'modify-domain', 0, qw(
+	--ip --no-ip --allocate-ip --default-ip --shared-ip
+	--ip6 --no-ip6 --allocate-ip6 --default-ip6 --shared-ip6) ];
+$options{'modify-domain-plan-features'} = [ 'modify-domain', 1, '--plan-features' ];
 # Privileged file inputs are server-wide even when the target is restricted.
 $options{'create-user-passfile'} = [ 'create-user', 0, '--passfile' ];
 $options{'modify-user-passfile'} = [ 'modify-user', 0, '--passfile' ];

@@ -8,6 +8,8 @@ modes stop with status 2 after the form checks, because they grant provisioning
 commands; use --editions-only, --cli-only or --options-only there. Credentials stay in the guest
 and are removed during cleanup. Never run this on the workstation.
 
+The full Pro run needs an enabled feature outside the fixture's account plan.
+
 --help-only stops after checking the form and help pages.
 --commands-only stops after account creation and command selection checks.
 --catalog-only also checks aliases and available Pro command metadata, then
@@ -280,7 +282,7 @@ def save_policy(new=False, commands=None, enabled=True, password='',
         commands = ['create-domain', 'list-domains', 'disable-domain',
                     'enable-domain', 'modify-domain', 'list-templates',
                     'list-plans', 'list-commands', 'get-command', 'run-api-command',
-                    'create-database', 'clone-domain', 'enable-feature']
+                    'create-database', 'clone-domain', 'enable-feature', 'disable-feature']
     # Keep defaults explicit so each save tests server-side policy validation.
     params = {
         'new': '1' if new else '0', 'name': fixture['user'], 'old': fixture['user'],
@@ -325,7 +327,8 @@ def check_editions():
     info = json.loads(helper_call('edition-info'))
     pro = bool(info['pro'])
     gated = ['create-domain', 'clone-domain', 'disable-domain', 'enable-domain']
-    basic = ['list-domains', 'list-commands', 'get-command', 'run-api-command', 'modify-domain']
+    basic = ['list-domains', 'list-commands', 'get-command', 'run-api-command',
+             'modify-domain', 'modify-domain-plan-features']
     available = {entry['key'] for entry in info['commands'] if pro or not entry['pro']}
     # Both themes show Pro badges and disable these commands only on GPL.
     for theme in ('authentic', 'gray'):
@@ -476,6 +479,27 @@ def check_editions():
         check(expected in out, 'master batch dry run for ' + command, out)
     domain_id = json.loads(helper_call('inspect'))['domain']['id']
     save_policy(commands=basic + gated, domains=domain_id)
+    # Reapply the fixture's current address without changing the guest network.
+    target = [('domain', fixture['domain'])]
+    listing = json.loads(api('list-domains', target + [('json', ''), ('multiline', '')]))
+    address = listing['data'][0]['values']['ip_address'][0].split()[0]
+    out = api('modify-domain', target + [('shared-ip', address)])
+    check('API option requires permission modify-domain-ip' in out,
+          'the base command cannot select an address', out)
+    save_policy(commands=basic + gated + ['modify-domain-ip'], domains=domain_id)
+    out = api('modify-domain', target + [('shared-ip', address)])
+    check('Exit status: 0' in out, 'the IP grant can select the current address', out)
+    # The fixture plan excludes private addresses.
+    out = api('modify-domain', target + [('allocate-ip', '')])
+    check('plan does not allow private IP addresses' in out,
+          'the IP grant still needs a plan that allows private addresses', out)
+    if pro:
+        save_policy(commands=basic + gated + ['create-domain-ip'], domains=domain_id)
+        # The address is already in use, so even a failed check cannot allocate it.
+        out = api('create-domain', [('domain', fixture['outside']), ('ip', address),
+                  ('pass', fixture['domain_password'])])
+        check("virt feature is not permitted by the customer's plan" in out,
+              'creation checks the selected plan for a private address', out)
     # These flags stay available on GPL, with allowed-plan validation intact.
     for flags in ([('plan', fixture['allowed_plan'])],
                   [('apply-plan', fixture['allowed_plan'])], [('plan-features', '')]):
@@ -1511,7 +1535,8 @@ try:
         # Stop before account creation; the finally block removes the admin fixture.
         print('All API Access help checks passed.', flush=True)
         sys.exit(0)
-    if not json.loads(helper_call('edition-info'))['pro']:
+    edition = json.loads(helper_call('edition-info'))
+    if not edition['pro']:
         # The remaining checks grant provisioning commands, which GPL refuses by
         # design before validating anything else on the form.
         print('Remaining checks need Virtualmin Pro; use --editions-only, --cli-only or --options-only on GPL.',
@@ -1727,6 +1752,10 @@ try:
         print('Authenticated command alias tests passed.', flush=True)
         sys.exit(0)
 
+    excluded_feature = edition['excluded_feature']
+    if not excluded_feature:
+        raise RuntimeError('The plan checks need an enabled feature outside the fixture plan.')
+
     # Require denial from the actual UI and generic RPC entry points.
     for path in ('api_access.cgi', 'domain_setup.cgi', '../index.cgi',
                  '../rpc.cgi', '../xmlrpc.cgi', '../acl/index.cgi'):
@@ -1854,9 +1883,11 @@ try:
     check('not permitted' in out and
           json.loads(helper_call('inspect'))['domain']['plan'] == fixture['allowed_plan'],
           'forbidden plan change leaves the customer plan unchanged', out)
-    out = api('enable-feature', [('domain', fixture['domain']), ('ssl', '')])
-    check('not permitted by' in out and 'plan' in out,
-          'feature changes obey the customer plan', out)
+    # Both commands must enforce the plan even when the feature is installed.
+    for command in ('enable-feature', 'disable-feature'):
+        out = api(command, [('domain', fixture['domain']), (excluded_feature, '')])
+        check('not permitted by' in out and 'plan' in out,
+              command + ' obeys the customer plan', out)
     # Plan and template listings must respect the same grants as creation.
     out = api('list-plans', [('name-only', '')])
     check(fixture['user'] + '-allowed' in out and '-forbidden' not in out,

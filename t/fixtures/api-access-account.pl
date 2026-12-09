@@ -13,7 +13,7 @@ use strict;
 use warnings;
 no warnings 'uninitialized';
 use JSON::PP;
-our (%access, %config, $module_name, $module_config_directory,
+our (%access, %config, @features, $module_name, $module_config_directory,
      $module_root_directory, $virtualmin_pro);
 # Allow the installed Webmin path to vary between disposable test VMs.
 my $webmin_root = $ENV{'API_TEST_WEBMIN_ROOT'} || '/usr/share/webmin';
@@ -70,8 +70,12 @@ elsif ($mode eq 'module-root') {
 	print "$module_root_directory\n";
 	}
 elsif ($mode eq 'edition-info') {
-	# Report metadata independently of the current user's saved grants.
+	# Pick an installed feature excluded by the fixture plan for the live test.
+	my $plan = &get_plan($fixture->{'allowed_plan'});
+	my ($excluded) = grep { $config{$_} &&
+		!&api_access_contains($plan->{'featurelimits'}, $_) } @features;
 	print encode_json({ pro => $virtualmin_pro ? 1 : 0,
+		excluded_feature => $excluded,
 		commands => [ &list_api_access_commands() ] });
 	}
 elsif ($mode eq 'overlapping-edit') {
