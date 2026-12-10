@@ -11508,6 +11508,98 @@ $quota_tests = [
         },
 	];
 
+# Restoring the home must not re-enable quotas before AWStats writes its wrapper.
+if (&has_home_quotas() &&
+    &indexof('virtualmin-awstats', @plugins) >= 0) {
+	my $template = $test_domain.' quota restore';
+	my $passfile = &transname('restorequota-password');
+	my $data = &quote_path($test_domain_home.'/restore-quota-data');
+	$restorequota_tests = [
+		# Use hard limits so the test does not depend on a grace period.
+		{ 'command' => 'create-template.pl',
+		  'args' => [ [ 'name', $template ], [ 'empty' ] ],
+		},
+		{ 'command' => 'modify-template.pl',
+		  'args' => [ [ 'name', $template ],
+			      [ 'setting', 'quotatype' ], [ 'value', 'hard' ] ],
+		},
+		{ 'command' => 'umask 077; openssl rand -hex 32 > '.
+			       &quote_path($passfile),
+		},
+		{ 'command' => 'create-domain.pl',
+		  'args' => [ [ 'domain', $test_domain ],
+			      [ 'desc', 'Test restore quota domain' ],
+			      [ 'passfile', $passfile ],
+			      [ 'template', $template ],
+			      [ 'quota', 32*$blocks_per_mb ],
+			      [ 'uquota', 32*$blocks_per_mb ],
+			      [ 'unix' ], [ 'dir' ], [ $web ],
+			      [ 'virtualmin-awstats' ], [ 'no-ip6' ],
+			      [ 'letsencrypt-never' ],
+			      (grep { $_->[0] ne 'limits-from-plan' &&
+				      $_->[0] ne 'template' } @create_args), ],
+		},
+
+		# Back up real owner data, then lower the quota below its size.
+		{ 'command' => 'dd if=/dev/zero of='.$data.' bs=1024 count=4096',
+		  'user' => $test_domain_user,
+		},
+		{ 'command' => 'backup-domain.pl',
+		  'args' => [ [ 'domain', $test_domain ],
+			      [ 'feature', 'dir' ],
+			      [ 'feature', 'virtualmin-awstats' ],
+			      [ 'dest', $test_backup_file ] ],
+		},
+		{ 'command' => 'rm -f '.$data },
+		{ 'command' => 'modify-domain.pl',
+		  'args' => [ [ 'domain', $test_domain ],
+			      [ 'quota', $blocks_per_mb ],
+			      [ 'uquota', $blocks_per_mb ] ],
+		},
+
+		# AWStats must be able to write after the home exceeds its quota.
+		{ 'command' => 'restore-domain.pl',
+		  'args' => [ [ 'domain', $test_domain ],
+			      [ 'source', $test_backup_file ],
+			      [ 'feature', 'dir' ],
+			      [ 'feature', 'virtualmin-awstats' ],
+			      [ 'only-existing' ] ],
+		  'grep' => 'Restore completed successfully',
+		},
+		{ 'command' => 'wc -c < '.$data,
+		  'grep' => '^\\s*4194304\\s*$',
+		},
+
+		# Quota enforcement must resume when all restore features finish.
+		{ 'command' => 'dd if=/dev/zero of='.$data.
+			       ' bs=1024 count=1 seek=4096 conv=notrunc',
+		  'user' => $test_domain_user,
+		  'fail' => 1,
+		  'grep' => 'Disk quota exceeded',
+		},
+
+		# Remove the fixtures on success or failure.
+		{ 'command' => 'delete-domain.pl',
+		  'args' => [ [ 'domain', $test_domain ] ],
+		  'cleanup' => 1,
+		},
+		{ 'command' => 'delete-template.pl',
+		  'args' => [ [ 'name', $template ] ],
+		  'cleanup' => 1,
+		},
+		{ 'command' => 'rm -f '.&quote_path($passfile).' '.
+			       &quote_path($test_backup_file),
+		  'cleanup' => 1,
+		},
+		];
+	}
+else {
+	$restorequota_tests = [
+		{ 'command' => 'echo Skipping restore quota test: '.
+			       'home quotas and AWStats are required' },
+		];
+	}
+
 # Btrfs quota tests
 $btrfs_quota_fs = $config{'home_quotas'} || $home_base;
 $btrfs_qgroup_command = 'btrfs qgroup show --sync --raw -repc '.
@@ -15892,6 +15984,7 @@ $alltests = { '_config' => $_config_tests,
 	      'bw' => $bw_tests,
 	      'lastlogin' => $lastlogin_tests,
 	      'quota' => $quota_tests,
+	      'restorequota' => $restorequota_tests,
 	      'btrfsquota' => $btrfsquota_tests,
 	      'btrfsmigrate' => $btrfsmigrate_tests,
 	      'overlap' => $overlap_tests,
