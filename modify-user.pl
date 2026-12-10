@@ -116,9 +116,10 @@ while(@ARGV > 0) {
 		$pass = shift(@ARGV);
 		}
 	elsif ($a eq "--passfile") {
-		# Prevent non-master callers from reading server-side files
-		$is_master ||
-			&usage("--passfile is only available to the master administrator");
+		# Server-side password files require a separate API grant
+		$is_master || &api_access_can_option('modify-user-passfile') ||
+			&usage("--passfile is only available to the master administrator ".
+			       "or an API account with modify-user-passfile permission");
 		$pass = &read_file_contents(shift(@ARGV));
 		$pass =~ s/\r|\n//g;
 		}
@@ -303,9 +304,11 @@ if (defined($quota) && !$is_master && !&can_mailbox_quota()) {
 	&usage("You are not allowed to change mailbox quotas");
 	}
 
-# Server-side SSH key selection is only safe for the master administrator
-if (defined($sshpubkeyid) && !$is_master) {
-	&usage("--ssh-pubkey-id is only available to the master administrator");
+# Stored SSH key selection requires explicit privileged file access
+if (defined($sshpubkeyid) && !$is_master &&
+    !&api_access_can_option('modify-user-ssh-key-file')) {
+	&usage("--ssh-pubkey-id is only available to the master administrator ".
+	       "or an API account with modify-user-ssh-key-file permission");
 	}
 if (!$is_master) {
 	if (defined($newusername)) {
@@ -529,10 +532,12 @@ $err = &validate_user($d, $user, $olduser);
 
 my ($pubkey, $existing_pubkey);
 if ($sshpubkey && !$user->{'extra'}) {
-	# Only the master administrator can select a key from a server file.
-	$pubkey = $is_master && -r $sshpubkey
-		? &get_ssh_pubkey_from_file($sshpubkey, $sshpubkeyid)
-		: $sshpubkey;
+	# Reading a server-side key file requires explicit permission.
+	$pubkey = ($is_master ||
+		   &api_access_can_option('modify-user-ssh-key-file')) &&
+		  -r $sshpubkey
+			? &get_ssh_pubkey_from_file($sshpubkey, $sshpubkeyid)
+			: $sshpubkey;
 	$err = &validate_ssh_pubkey($pubkey);
 	&usage($err) if ($err);
 	$existing_pubkey = &get_domain_user_ssh_pubkey($d, $olduser);

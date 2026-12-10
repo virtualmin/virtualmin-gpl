@@ -1463,11 +1463,10 @@ foreach $u (keys %acl) {
 }
 
 # obtain_lock_webmin()
-# Lock a flag file indicating that Virtualmin is managing Webmin users.
-# Real locking is done in acl-lib.pl.
+# Use one lock for Virtualmin's Webmin account changes, even when domain
+# logins are disabled.
 sub obtain_lock_webmin
 {
-return if (!$config{'webmin'});
 &obtain_lock_anything();
 if ($main::got_lock_webmin == 0) {
 	&lock_file("$module_config_directory/webminlock");
@@ -1479,7 +1478,6 @@ $main::got_lock_webmin++;
 # Release the lock flag file
 sub release_lock_webmin
 {
-return if (!$config{'webmin'});
 if ($main::got_lock_webmin == 1) {
 	&unlock_file("$module_config_directory/webminlock");
 	}

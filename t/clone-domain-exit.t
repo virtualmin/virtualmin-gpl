@@ -25,6 +25,15 @@ if (@ARGV && $ARGV[0] eq '--child') {
 
 my $tmp = tempdir('clone-domain-exit-XXXXXX', TMPDIR => 1, CLEANUP => 1);
 
+foreach my $family (qw(virt virt6)) {
+	subtest "clone a private $family address on a shared-address plan" => sub {
+		my ($status, $output) = run_cli('private_ip', $family, '');
+		is($status, 1, 'CLI rejects the clone');
+		like($output, qr/virt feature is not permitted by the customer's plan/,
+			'cloning checks the source plan even without an IP argument');
+		};
+	}
+
 subtest 'invalid cloned username' => sub {
 	my ($status, $output) = run_cli('username', 'invalid_user', '');
 	is($status, 1, 'CLI exits with failure');
@@ -150,6 +159,7 @@ done_testing();
 sub load_functions
 {
 foreach my $spec (
+	[ 'commands-lib.pl', 'require_remote_api_features' ],
 	[ 'virtual-server-lib-funcs.pl', qw(clone_virtual_server can_domain_have_users try_function try_plugin_call) ],
 	[ 'feature-web.pl', qw(clone_web obtain_lock_web release_lock_web) ],
 	[ 'feature-ssl.pl', 'clone_ssl' ],
@@ -212,6 +222,10 @@ if ($feature eq 'accounts') {
 	$source->{'dir'} = 1;
 	push(@features, 'mail');
 	}
+if ($feature eq 'private_ip') {
+	$source->{$result} = 1;
+	$source->{'plan'} = 'shared-addresses';
+	}
 open(my $lang, '<', "$root/lang/en") or die $!;
 while (<$lang>) {
 	chomp;
@@ -238,6 +252,13 @@ sub valid_mailbox_name {
 	return $result eq 'invalid_user' ? 'Controlled invalid username' : undef;
 }
 sub master_admin { 1 }
+sub is_api_access_user { $feature eq 'private_ip' }
+sub api_access_can_option { $_[0] eq 'clone-domain-ip' }
+sub can_use_feature {
+	return $_[0] ne 'virt' || $api_access_domain->{'plan'} ne 'shared-addresses';
+}
+# Keep the private-IP cases read-only even if the plan check is removed.
+sub can_use_template { 0 }
 sub get_remote_api_domain { $source }
 sub get_domain_by { undef }
 sub get_template { {} }

@@ -1,0 +1,12 @@
+<header>Restrict the remote API to dedicated API accounts?</header>
+
+<p>Enabling this limits <tt>remote.cgi</tt> to dedicated API accounts and
+their allowed commands. All other logins, including root, are refused. Scripts
+that use those logins stop working until they switch to an API account. API
+accounts also cannot be managed through the remote API while this is
+enabled.</p>
+
+<p>This is disabled by default, so ordinary logins can use the remote API
+with their usual permissions. Local commands and web access are unaffected.</p>
+
+<footer>
