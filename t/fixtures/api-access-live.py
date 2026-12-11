@@ -361,8 +361,11 @@ def check_editions():
             field = re.search(r'<select\b[^>]*\bname="' + kind + r'"[^>]*>(.*?)</select>',
                               page, re.S)
             options = re.findall(r'<option\s+value="([^"]*)"([^>]*)>', field[1]) if field else []
-            check(status == 200 and options and ('' in dict(options)) == missing,
-                  'default ' + kind + ' offers a placeholder only when unset')
+            options = [(value, attrs) for value, attrs in options
+                       if 'hidden' not in attrs and 'disabled' not in attrs]
+            expected_options = {expected, ''} if missing else {expected}
+            check(status == 200 and set(dict(options)) == expected_options,
+                  'default ' + kind + ' shows allowed choices and a placeholder when unset')
             defaults[kind] = next((value for value, attrs in options if 'selected' in attrs),
                                   options[0][0])
             check(defaults[kind] == ('' if missing else expected),

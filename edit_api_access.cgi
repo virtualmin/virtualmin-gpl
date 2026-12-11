@@ -19,7 +19,8 @@ else {
 	}
 
 # Carry the account ID so saving cannot overwrite a replacement login.
-print &ui_form_start('save_api_access.cgi', 'post');
+print &ui_form_start('save_api_access.cgi', 'post', undef,
+		     'id="api-access-form"');
 print &ui_hidden('new', $in{'new'} ? 1 : 0);
 print &ui_hidden('old', $user->{'name'});
 print &ui_hidden('id', $p->{'api_id'});
@@ -193,24 +194,27 @@ foreach my $kind ('template', 'plan') {
 	print &ui_table_hr() if ($kind eq 'plan');
 	my @items = &list_api_access_resources($kind);
 	my @options = map { [ $_->{'id'}, $_->{'name'} ] } @items;
+	my $all = $p->{"api_${kind}s"} eq '*';
+	my @allowed = $all ? ( ) : split(' ', $p->{"api_${kind}s"});
 	print &ui_table_row(&hlink($text{"apiaccess_${kind}s"}, "api_access_${kind}s"),
-		&ui_multi_select_list($kind.'s',
-			$p->{"api_${kind}s"} eq '*' ? [] :
-			[ split(/\s+/, $p->{"api_${kind}s"}) ], \@options,
+		&ui_multi_select_list($kind.'s', \@allowed, \@options,
 			{ 'modes' => { 'name' => $kind.'_mode',
-			'value' => $p->{"api_${kind}s"} eq '*' ? 'all' : 'selected',
+			'value' => $all ? 'all' : 'selected',
 			'options' => [ [ 'selected', $text{'apiaccess_selected'} ],
 				[ 'all', $text{'apiaccess_all'} ] ],
 			'hide' => [ 'all' ] } }));
-	# Show a placeholder only when the saved default is unavailable.
-	my $default = $p->{'api_'.$kind};
-	if (!grep { $_->[0] eq $default } @options) {
-		$default = '';
-		unshift(@options, [ '', $text{'apiaccess_nodefault'} ]);
-		}
+	# Hide unassigned choices on load. Keep them for later selection
+	# changes.
+	my %allowed = map { $_ => 1 } @allowed;
+	my @defaults = map { $all || $allowed{$_->[0]} ? $_ :
+			    [ @$_, 'hidden disabled' ] } @options;
+	my $default = $p->{'api_'.$kind} // '';
+	$default = '' if (!grep { $_->[0] eq $default && !$_->[2] } @defaults);
+	unshift(@defaults, [ '', $text{'apiaccess_nodefault'},
+			     $default ne '' ? 'hidden disabled' : undef ]);
 	print &ui_table_row(&hlink($text{'apiaccess_default'.$kind},
 		'api_access_default'.$kind),
-		&ui_select($kind, $default, \@options));
+		&ui_select($kind, $default, \@defaults));
 	}
 print &ui_hidden_table_end();
 # Deleting an API account leaves its virtual servers in place.
@@ -218,6 +222,51 @@ print &ui_hidden_table_end();
 @delete_buttons = $in{'new'} ? ( ) : ( [ 'delete', $text{'delete'} ] );
 print &ui_form_grouped_buttons([ \@buttons, \@delete_buttons ]);
 print &ui_form_end();
+print <<'EOF';
+<script>
+(() => {
+	const form = document.getElementById('api-access-form');
+	if (!form || form.dataset.defaultsReady) return;
+	form.dataset.defaultsReady = '1';
+	for (const kind of ['template', 'plan']) {
+		const picker = form.elements[kind];
+		const mode = form.elements[kind + '_mode'];
+		const field = form.elements[kind + 's'];
+		const [empty, ...options] = picker.options;
+		let previous;
+		function sync() {
+			const grant = mode.value === 'all' ? '*' : field.value;
+			if (grant === previous) return;
+			const selected = new Set(grant.split('\n'));
+			const choices = grant === '*' ? options :
+				options.filter(option =>
+					selected.has(option.value));
+			// Keep a valid default.
+			// Only a grant change can pick a new one.
+			const current = picker.value;
+			let value = choices.some(option =>
+				option.value === current) ? current : '';
+			if (value === '' && previous !== undefined &&
+			    choices.length === 1) {
+				value = choices[0].value;
+			}
+			picker.replaceChildren(...(value === '' ?
+				[empty, ...choices] : choices));
+			for (const option of picker.options) {
+				option.hidden = option.disabled = false;
+			}
+			picker.value = value;
+			previous = grant;
+		}
+		// Webmin updates this field after single and bulk selections.
+		new MutationObserver(sync).observe(field,
+			{ attributes: true, attributeFilter: ['value'] });
+		mode.addEventListener('change', sync);
+		sync();
+	}
+})();
+</script>
+EOF
 # Only accounts with automatic rows need this sync between displayed and saved
 # choices. The shared widget still handles selection, filtering and counts.
 if (%automatic) {
