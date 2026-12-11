@@ -1137,7 +1137,7 @@ sub add_domain_dkim_record
 {
 my ($d, $dkim, $recs, $file) = @_;
 my ($dkrec, $selrecs) = &has_domain_dkim_record($d, $dkim, $recs);
-my $selrec = @$seclrecs ? $selrecs->[0] : undef;
+my $selrec = $selrecs->[0];
 my $withdot = $d->{'dom'}.'.';
 my $pubkey = &get_dkim_dns_pubkey($dkim, $d);
 
