@@ -6,7 +6,6 @@ require './virtual-server-lib.pl';
 &ReadParse();
 &master_admin() || &error($text{'apiaccess_ecannot'});
 &ui_print_header(undef, $text{'apiaccess_title'}, '');
-print &ui_page_start();
 
 if (!$in{'new'}) {
 	# This page edits dedicated API accounts, not other Webmin users.
@@ -24,7 +23,8 @@ print &ui_form_start('save_api_access.cgi', 'post');
 print &ui_hidden('new', $in{'new'} ? 1 : 0);
 print &ui_hidden('old', $user->{'name'});
 print &ui_hidden('id', $p->{'api_id'});
-print &ui_table_start($text{'apiaccess_account'}, undef, 2);
+print &ui_hidden_table_start($text{'apiaccess_account'}, 'width=100%', 2,
+	'account', 1);
 # Use the theme's green on-state and red off-state without extra JavaScript.
 my $enabled = &ui_field($text{'apiaccess_enabled'},
 	&ui_tag('span', &ui_toggle({ 'name' => 'enabled', 'value' => 1,
@@ -57,10 +57,12 @@ print &ui_table_row(&hlink($text{'apiaccess_ips'}, 'api_access_ips'),
 # Show the chosen list directly under the select, at full width and without
 # the default panel frame. Hidden lists must keep their hidden state.
 print &ui_tag('style',
+	'.ui_select_switch.api_access_ips { row-gap: var(--ui-inset, 5px); } '.
 	'.api_access_ips select { min-width: 0; max-width: 100%; } '.
+	'.api_access_ips .ui_select_switch_panel[hidden] { display: none; } '.
 	'.api_access_ips div:not([hidden]) { all: unset; justify-self: stretch; } '.
 	'.api_access_ips textarea { width: 100%; box-sizing: border-box; }');
-print &ui_table_end();
+print &ui_hidden_table_end();
 
 # All selection modes save a fixed list of commands and their providers.
 # Newly added commands and different providers need a separate grant.
@@ -188,6 +190,7 @@ print &ui_table_row(&hlink($text{'apiaccess_domains'}, 'api_access_scope'),
 
 # Template and plan selections allow use; editing them needs separate grants.
 foreach my $kind ('template', 'plan') {
+	print &ui_table_hr() if ($kind eq 'plan');
 	my @items = &list_api_access_resources($kind);
 	my @options = map { [ $_->{'id'}, $_->{'name'} ] } @items;
 	print &ui_table_row(&hlink($text{"apiaccess_${kind}s"}, "api_access_${kind}s"),
@@ -263,5 +266,4 @@ print <<'EOF';
 </script>
 EOF
 }
-print &ui_page_end();
 &ui_print_footer('api_access.cgi', $text{'apiaccess_return'});

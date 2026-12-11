@@ -6,17 +6,16 @@ require './virtual-server-lib.pl';
 &ReadParse();
 &master_admin() || &error($text{'apiaccess_ecannot'});
 &ui_print_header(undef, $text{'apiaccess_title'}, '', 'api_access');
-print &ui_page_start();
 @users = &list_api_access_users();
 
 if (!@users) {
 	# Give the first account a clear starting point instead of an empty table.
+	print &ui_page_assets({ 'nojs' => 1 });
 	print &ui_empty_state({ 'icon' => 'key',
 		'title' => $text{'apiaccess_empty'},
 		'desc' => $text{'apiaccess_emptydesc'},
 		'actions' => &ui_link_button('edit_api_access.cgi?new=1',
 			$text{'apiaccess_add'}) });
-	print &ui_page_end();
 	&ui_print_footer('', $text{'index_return'});
 	return;
 	}
@@ -64,5 +63,4 @@ print &ui_form_columns_table('save_api_access.cgi',
 	  $text{'apiaccess_status'},
 	  $text{'apiaccess_commands'} ], 100, \@rows,
 	undef, 0, undef, undef, 0, 1);
-print &ui_page_end();
 &ui_print_footer('', $text{'index_return'});

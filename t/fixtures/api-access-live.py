@@ -238,7 +238,7 @@ def check_help(page):
         '_ips': ('Client IP addresses', "Webmin's server-wide IP rules still apply"),
         '_desc': ('Description', 'what this account is used for'),
         '_commands': ('Allowed commands', 'All three modes save a fixed list of permissions'),
-        '_scope': ('Existing virtual servers', 'including servers created later by other accounts'),
+        '_scope': ('Assigned virtual servers', 'including servers created later by other accounts'),
         '_created': ('Automatically include servers this account creates',
                      'marked Automatic'),
         '_templates': ('Allowed templates', 'including ones added later'),
