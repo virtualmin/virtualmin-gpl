@@ -206,9 +206,24 @@ foreach my $d (&list_domains()) {
 		}
 	}
 
-# One Apache reload applies the writelogs, fcgiwrap and socket rule changes.
+# One Apache reload applies the writelogs, curve list, fcgiwrap and socket
+# rule changes.
 if ($config{'web'}) {
 	&require_apache();
+
+	# Drop the old Virtualmin-Config curve list, so OpenSSL's defaults apply
+	my $conf = &apache::get_config();
+	my ($curves) = grep { $_->{'value'} eq
+			      "Curves X25519:prime256v1:secp384r1" }
+		&apache::find_directive_struct("SSLOpenSSLConfCmd", $conf);
+	if ($curves) {
+		&lock_file($curves->{'file'});
+		# Forget attached comments, so they stay in the file
+		delete($curves->{'comments'});
+		&apache::save_directive_struct($curves, undef, $conf, $conf);
+		&flush_file_lines($curves->{'file'});
+		&unlock_file($curves->{'file'});
+		}
 
 	# Aliases that share a virtual host get the rule from their target.
 	foreach my $d (grep { $_->{'web'} && !$_->{'alias_mode'} }

@@ -238,7 +238,7 @@ def check_help(page):
         '_ips': ('Client IP addresses', "Webmin's server-wide IP rules still apply"),
         '_desc': ('Description', 'what this account is used for'),
         '_commands': ('Allowed commands', 'All three modes save a fixed list of permissions'),
-        '_scope': ('Existing virtual servers', 'including servers created later by other accounts'),
+        '_scope': ('Assigned virtual servers', 'including servers created later by other accounts'),
         '_created': ('Automatically include servers this account creates',
                      'marked Automatic'),
         '_templates': ('Allowed templates', 'including ones added later'),
@@ -361,8 +361,11 @@ def check_editions():
             field = re.search(r'<select\b[^>]*\bname="' + kind + r'"[^>]*>(.*?)</select>',
                               page, re.S)
             options = re.findall(r'<option\s+value="([^"]*)"([^>]*)>', field[1]) if field else []
-            check(status == 200 and options and ('' in dict(options)) == missing,
-                  'default ' + kind + ' offers a placeholder only when unset')
+            options = [(value, attrs) for value, attrs in options
+                       if 'hidden' not in attrs and 'disabled' not in attrs]
+            expected_options = {expected, ''} if missing else {expected}
+            check(status == 200 and set(dict(options)) == expected_options,
+                  'default ' + kind + ' shows allowed choices and a placeholder when unset')
             defaults[kind] = next((value for value, attrs in options if 'selected' in attrs),
                                   options[0][0])
             check(defaults[kind] == ('' if missing else expected),
