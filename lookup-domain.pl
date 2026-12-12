@@ -53,6 +53,10 @@ if ($connect_timed_out) {
 if ($fromdaemon && !$connect_timed_out) {
 	# We have an answer from the server process
 	($did, $dname, $spam, $spamc, $quotaleft) = split(/\t/, $fromdaemon);
+	if ($did !~ /^\d+$/) {
+		# Invalid domain ID
+		exit(0);
+		}
 	if ($did && $quotaleft ne "UNLIMITED" &&
 	    $quotaleft-$size-$quota_margin <= 0) {
 		# Quota has been reached, bounce mail
