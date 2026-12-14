@@ -28,7 +28,7 @@ if ($can) {
 	# Check for option clashes
 	if (!$d->{'alias'} && $can && !$dom_limits->{'procs'}) {
 		if (defined($in{'children_def'}) && !$in{'children_def'}) {
-			if ($in{'children'} < 1) {
+			if ($in{'children'} !~ /\A[0-9]+\z/ || $in{'children'} < 1) {
 				&error($text{'phpmode_echildren'});
 				}
 			elsif (!$nophpsanity_check &&
@@ -39,7 +39,7 @@ if ($can) {
 		}
 	if (!$d->{'alias'}) {
 		if (defined($in{'maxtime_def'}) && !$in{'maxtime_def'} &&
-		    $in{'maxtime'} !~ /^[1-9]\d*$/ && $in{'maxtime'} < 86400) {
+		    ($in{'maxtime'} !~ /\A[1-9][0-9]*\z/ || $in{'maxtime'} > 86400)) {
 			&error($text{'phpmode_emaxtime'});
 			}
 		}
@@ -222,7 +222,7 @@ if ($can) {
 	# Save PHP fcgi children
 	$nc = $in{'children_def'} ? 0 : $in{'children'};
 	if (defined($in{'children_def'}) && !$dom_limits->{'procs'} &&
-	    $nc != &get_domain_php_children($d) && $can && $mode ne "none") {
+	    !$d->{'alias'} && $mode ne "none" && $nc != &get_domain_php_children($d)) {
 		&$first_print($nc || $mode eq "fpm" ?
 		    &text('phpmode_kidding', $nc || &get_php_max_children_allowed()) :
 		    $text{'phpmode_nokids'});
@@ -235,7 +235,7 @@ if ($can) {
 	$max = $in{'maxtime_def'} ? 0 : $in{'maxtime'};
 	$oldmax = $mode eq "fcgid" ? &get_fcgid_max_execution_time($d)
 				   : &get_php_max_execution_time($d);
-	if (defined($in{'maxtime_def'}) &&
+	if (defined($in{'maxtime_def'}) && !$d->{'alias'} &&
 	    $oldmax != $max) {
 		&$first_print($max ? &text('phpmode_maxing', $max)
 				   : $text{'phpmode_nomax'});

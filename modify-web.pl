@@ -186,7 +186,8 @@ while(@ARGV > 0) {
 	elsif ($a =~ /--php-children/) {
 		$children = shift(@ARGV);
 		$children_no_check = 1 if ($a =~ /no-check/);
-		$children > 0 || &usage("Invalid number of PHP sub-processes");
+		$children =~ /\A[0-9]+\z/ && $children > 0 ||
+			&usage("Invalid number of PHP sub-processes");
 		(!$children_no_check && $children > $max_php_fcgid_children) && &usage("Too many PHP sub-processes -  maximum recommended is $max_php_fcgid_children");
 		}
 	elsif ($a eq "--no-php-children") {
@@ -194,7 +195,7 @@ while(@ARGV > 0) {
 		}
 	elsif ($a eq "--php-timeout") {
 		$timeout = shift(@ARGV);
-		$timeout =~ /^[1-9]\d*$/ && $timeout <= 86400 ||
+		$timeout =~ /\A[1-9][0-9]*\z/ && $timeout <= 86400 ||
 			&usage("Invalid PHP script timeout in seconds");
 		}
 	elsif ($a eq "--no-php-timeout") {
