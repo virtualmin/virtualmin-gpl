@@ -2577,7 +2577,7 @@ else {
 		}
 	if (join(" ", @$dbs) ne join(" ", @$olddbs)) {
 		# Update accessible database list
-		my @hosts = &get_mysql_hosts($d);
+		my @hosts = &get_mysql_user_allowed_hosts($d, $myuser);
 		&delete_mysql_db_grant($d, undef, $myuser);
 		my $h;
 		foreach $h (@hosts) {
