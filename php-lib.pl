@@ -1785,7 +1785,7 @@ my ($d, $modetype) = @_;
 sub save_domain_php_children
 {
 my ($d, $children, $nowritable) = @_;
-return 0 if ($children !~ /\A[0-9]+\z/);
+return 0 if ($children !~ /^[0-9]+\z/);
 my $p = &domain_has_website($d);
 if ($p && $p ne 'web') {
 	return &plugin_call($p, "feature_save_web_php_children", $d,

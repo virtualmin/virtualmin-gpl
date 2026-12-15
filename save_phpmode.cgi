@@ -28,7 +28,7 @@ if ($can) {
 	# Check for option clashes
 	if (!$d->{'alias'} && $can && !$dom_limits->{'procs'}) {
 		if (defined($in{'children_def'}) && !$in{'children_def'}) {
-			if ($in{'children'} !~ /\A[0-9]+\z/ || $in{'children'} < 1) {
+			if ($in{'children'} !~ /^[0-9]+\z/ || $in{'children'} < 1) {
 				&error($text{'phpmode_echildren'});
 				}
 			elsif (!$nophpsanity_check &&
@@ -39,7 +39,7 @@ if ($can) {
 		}
 	if (!$d->{'alias'}) {
 		if (defined($in{'maxtime_def'}) && !$in{'maxtime_def'} &&
-		    ($in{'maxtime'} !~ /\A[1-9][0-9]*\z/ || $in{'maxtime'} > 86400)) {
+		    ($in{'maxtime'} !~ /^[1-9][0-9]*\z/ || $in{'maxtime'} > 86400)) {
 			&error($text{'phpmode_emaxtime'});
 			}
 		}
