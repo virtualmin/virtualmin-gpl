@@ -2578,10 +2578,14 @@ else {
 	if (join(" ", @$dbs) ne join(" ", @$olddbs)) {
 		# Update accessible database list
 		my @hosts = &get_mysql_user_allowed_hosts($d, $myuser);
-		&delete_mysql_db_grant($d, undef, $myuser);
+		my %keep = map { $_ => 1 } @$dbs;
 		my $h;
 		foreach $h (@hosts) {
 			my $db;
+			foreach $db (@$olddbs) {
+				next if ($keep{$db});
+				&delete_mysql_db_grant($d, $db, $myuser, $h);
+				}
 			foreach $db (@$dbs) {
 				&create_mysql_db_grant($d, $h, $db, $myuser);
 				}
