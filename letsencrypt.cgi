@@ -147,7 +147,7 @@ else {
 	$d->{'letsencrypt_connectivity'} = $in{'connectivity'};
 
 	# Filter down hostnames to those that can be resolved
-	if ($in{'dnscheck'}) {
+	if (!$nodnscheck) {
 		&$first_print($text{'letsencrypt_dnscheck'});
 		my @badnames;
 		my $fok = &filter_external_dns(\@dnames, \@badnames);
