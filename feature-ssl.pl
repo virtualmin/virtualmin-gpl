@@ -3646,7 +3646,7 @@ if ($d->{'letsencrypt_id'} && defined(&list_acme_providers)) {
 my ($ok, $cert, $key, $chain) =
 	&request_domain_letsencrypt_cert($d, \@dnames, 0,
 	    $d->{'letsencrypt_size'}, undef, $d->{'letsencrypt_ctype'},
-	    $acme, $d->{'letsencrypt_subset'});
+	    $acme, $d->{'letsencrypt_subset'}, 0, 1);
 &after_letsencrypt_website($d, $before);
 
 my ($subject, $body);
@@ -4046,12 +4046,14 @@ return undef;
 
 # request_domain_letsencrypt_cert(&domain, &dnames, [staging], [size], [mode],
 # 				  [key-type], [&acme], [allow-subset],
-# 				  [new-domain])
+# 				  [new-domain], [renewal])
 # Attempts to request a Let's Encrypt cert for a domain, trying both web and
 # DNS modes if possible. The key type must be one of 'rsa' or 'ecdsa'
 sub request_domain_letsencrypt_cert
 {
-my ($d, $dnames, $staging, $size, $mode, $ctype, $acme, $subset, $newdom) = @_;
+my ($d, $dnames, $staging, $size, $mode, $ctype, $acme, $subset,
+    $newdom, $renewal) = @_;
+my $source = $renewal ? "virtualmin_renew" : "virtualmin";
 my $tmpl = &get_template($d->{'template'});
 my ($server, $keytype, $hmac);
 if ($acme) {
@@ -4098,14 +4100,13 @@ $acme_email ||= join(",", &extract_address_parts(&get_global_from_address()));
 if (&domain_has_website($d) && !@wilds && (!$mode || $mode eq "web")) {
 	# Wait for DNS propagation before initial web validation
 	if ($newdom) {
-		my %webmin_mod_config = &foreign_config("webmin");
-		sleep($webmin_mod_config{'letsencrypt_dns_wait'} // 10);
+		sleep($webmin::acme_settings->{'dns_wait'});
 		}
 	# Try using website first
 	($ok, $cert, $key, $chain) = &webmin::request_letsencrypt_cert(
 		$dnames, $phd, $d->{'emailto'}, $size, "web", $staging,
 		$acme_email, $actype, $actype_reuse,
-		$server, $keytype, $hmac, $subset);
+		$server, $keytype, $hmac, $subset, $source);
 	push(@errs, &text('letsencrypt_eweb', $cert)) if (!$ok);
 	}
 # DNS validation cannot prove control of IP identifiers, so never fall
@@ -4115,7 +4116,7 @@ if (!$ok && !$has_ips && $d->{'dns'} && (!$mode || $mode eq "dns")) {
 	($ok, $cert, $key, $chain) = &webmin::request_letsencrypt_cert(
 		$dnames, undef, $d->{'emailto'}, $size, "dns", $staging,
 		$acme_email, $actype, $actype_reuse,
-		$server, $keytype, $hmac, $subset);
+		$server, $keytype, $hmac, $subset, $source);
 	push(@errs, &text('letsencrypt_edns', $cert)) if (!$ok);
 	&clear_domain_dns_records_and_file($d);
 	}

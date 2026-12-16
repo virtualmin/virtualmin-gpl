@@ -6,6 +6,9 @@ no warnings qw(once redefine);
 use Test::More;
 use FindBin;
 
+our @waits;
+BEGIN { *CORE::GLOBAL::sleep = sub { push(@waits, $_[0]); }; }
+
 do "$FindBin::Bin/../feature-ssl.pl" or die "$@ $!";
 
 my $day = 24 * 60 * 60;
@@ -112,4 +115,34 @@ subtest 'the schedule includes only certificate owners with renewal enabled' => 
 	is_deeply([main::list_acme_renewals()], [], 'non-master cannot list all certificates');
 };
 
+subtest 'new domains use the shared wait and report both validation attempts' => sub {
+	local *main::get_template = sub { return { ssl_key_size => 4096 }; };
+	local *main::filter_ssl_wildcards = sub { $_[0] };
+	local *main::foreign_require = sub { };
+	local *main::public_html_dir = sub { '/fixture' };
+	local *main::cert_info = sub { return {algo => 'rsa', size => 4096}; };
+	local *main::is_acme_cert = sub { 1 };
+	local *main::letsencrypt_is_ip_cert_identifier = sub { 0 };
+	local *main::lock_file = sub { };
+	local *main::unlock_file = sub { };
+	local *main::disable_quotas = sub { };
+	local *main::enable_quotas = sub { };
+	local *main::extract_address_parts = sub { 'test@example.org' };
+	local *main::get_global_from_address = sub { '' };
+	local *main::domain_has_website = sub { 1 };
+	local *main::clear_domain_dns_records_and_file = sub { };
+	local *main::text = sub { 'failure' };
+	local $webmin::acme_settings = {dns_wait => 60};
+	my @attempts;
+	local *webmin::request_letsencrypt_cert = sub {
+		push(@attempts, [@_[4,7,13]]);
+		return $_[4] eq 'dns' ? (1, 'issued') : (0, 'unreachable');
+		};
+	my ($ok) = main::request_domain_letsencrypt_cert({dns => 1}, ['new.example'],
+		0, 4096, undef, 'ecdsa', undef, 0, 1);
+	ok($ok, 'DNS fallback succeeds');
+	is_deeply(\@waits, [60], 'initial web validation waits for the configured delay once');
+	is_deeply(\@attempts, [['web','ecdsa','virtualmin'], ['dns','ecdsa','virtualmin']],
+		'preserves domain key choice and identifies both attempts');
+};
 done_testing();
