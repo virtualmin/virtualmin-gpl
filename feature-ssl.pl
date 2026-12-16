@@ -3422,6 +3422,50 @@ return $info && ($info->{'issuer_cn'} =~ /$re/i ||
 		 $info->{'issuer_o'}  =~ /$re/i);
 }
 
+# list_acme_renewals()
+# Report each shared certificate once, under the domain that owns it.
+# The renewal window excludes the random offset and any delays between retries.
+sub list_acme_renewals
+{
+return () if (!&master_admin());
+my @rv;
+foreach my $d (&list_domains()) {
+	next if (!$d->{'letsencrypt_renew'} || $d->{'ssl_same'} ||
+		 !&domain_has_ssl_cert($d));
+	my $info = &cert_info($d);
+	my $managed = $info && &is_acme_cert($info);
+	next if (!$managed && !$d->{'letsencrypt_last'} &&
+		 !$d->{'letsencrypt_last_failure'} && !$d->{'letsencrypt_id'});
+	my $expiry = $info && &parse_notafter_date($info->{'notafter'});
+	my $issued = $info && &parse_notafter_date($info->{'notbefore'});
+	my $window = $managed && $expiry ?
+		&letsencrypt_renewal_before_seconds($issued, $expiry) : undef;
+	# Older certificate readers can omit the installed key details.
+	my $key = $info || {};
+	if ($info && (!$key->{'algo'} || !$key->{'size'}) && $d->{'ssl_cert'}) {
+		&foreign_require("webmin");
+		my $extra = &webmin::cert_info($d->{'ssl_cert'});
+		$key = { %$extra, %$info };
+		}
+	# Match the renewal worker, which sends email by default.
+	my $email = $d->{'letsencrypt_email'} || 0;
+	my $policy = $email == 0 ? 'always' : $email == 1 ? 'failure' : 'never';
+	push(@rv, { 'id' => $d->{'id'}, 'domain' => $d->{'dom'},
+		    'link' => "cert_form.cgi?dom=".&urlize($d->{'id'})."&mode=lets",
+		    'names' => $info ? [ &list_domain_certificate($info) ] : [],
+		    'algo' => $key->{'algo'}, 'size' => $key->{'size'},
+		    'renewal_email' => $policy,
+		    'email_master' => $policy ne 'never' && $d->{'letsencrypt_email_master'} &&
+				      $gconfig{'webmin_email_to'} ? 1 : 0,
+		    'issuer' => $info && ($info->{'issuer_o'} || $info->{'issuer_cn'}),
+		    'disabled' => $d->{'disabled'}, 'managed' => $managed,
+		    'expires' => $expiry, 'window' => $window,
+		    'success' => $d->{'letsencrypt_last_success'},
+		    'failure' => $d->{'letsencrypt_last_failure'} });
+	}
+return @rv;
+}
+
 # apply_letsencrypt_cert_renewals()
 # Check all domains that need a new Let's Encrypt cert
 sub apply_letsencrypt_cert_renewals

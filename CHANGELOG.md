@@ -1,4 +1,5 @@
 #### Version 8.4.0
+* Add a shortcut to Webmin's new ACME Certificates module so master administrators can review renewal schedules in one place
 * Add API accounts that give integrations their own remote API login, limited to selected commands, virtual servers, templates, plans and IP addresses
 * Fix symbolic links causing to change ownership of the wrong file during a mailbox edit, move the wrong directory during a mailbox rename, or delete files outside the intended home
 * Fix mailbox renames that could move the home directory and mail files before validation passed or remove the user's other SSH keys when updating one key
