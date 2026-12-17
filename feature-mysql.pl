@@ -906,15 +906,11 @@ if (%dbmap) {
 		# Select the dump charset from the source database's columns
 		my ($cs, $err) = &get_mysql_backup_charset($oldd, $oldname);
 		if (!defined($err)) {
-			# Use hex output to avoid losing text bytes.
-			my $parameters = $cs eq 'binary' ?
-				&get_mysql_binary_dump_options(
-					&get_domain_mysql_module($oldd)->{'config'}->{'mysqldump'}) : undef;
-			# Use the source domain's configured MySQL module.
 			$err = &foreign_call(
 				$mymod, "backup_database", $oldname, $temp, 0, 1,
 				undef, $cs, undef, undef, undef,
-				&mysql_single_transaction($d, $db), 0, 0, $parameters);
+				&mysql_single_transaction($d, $db), 0, 0,
+				&get_mysql_dump_parameters($cs));
 			}
 		if (defined($err)) {
 			# Record this failure and try the remaining databases.
@@ -1504,43 +1500,13 @@ eval {
 return ($charset, $@ || undef);
 }
 
-# get_mysql_binary_dump_options(dump-command, [parameters])
-# Returns parameters for a binary dump, adding --hex-blob and
-# --skip-set-charset only when needed. Parameters default to an empty string.
-# Checks explicit flags in the configured dump command and extra parameters.
-sub get_mysql_binary_dump_options
+# get_mysql_dump_parameters(charset, [parameters])
+# Append binary dump flags last so they override configured options.
+sub get_mysql_dump_parameters
 {
-my ($dumpcmd, $parameters) = @_;
-my ($hex, $skip_charset);
-# Webmin appends parameters after the configured command; later flags win.
-foreach my $opt (&split_quoted_string(join(" ", $dumpcmd || "",
-					      $parameters || ""))) {
-	# MySQL accepts underscores in long option names as well as hyphens.
-	$opt =~ tr/_/-/;
-	if ($opt =~ /^--(?:(skip|disable|enable)-)?(hex-blob|set-charset)(?:=(.*))?$/) {
-		# Handle boolean values and inverted forms such as --skip-...=0.
-		my ($prefix, $name, $value) = ($1, $2, $3);
-		# Webmin leaves quotes around values after an equals sign.
-		$value =~ s/^(['"])(.*)\1$/$2/ if (defined($value));
-		my $enabled = !defined($value) || $value !~ /^(0|false|off)$/i;
-		# A false value on a skip or disable option enables the setting.
-		$enabled = !$enabled if (($prefix || '') =~ /^(skip|disable)$/);
-		$name eq 'hex-blob' ? ($hex = $enabled) :
-				  ($skip_charset = !$enabled);
-		}
-	elsif ($opt =~ /^--(no-set-names|compact|skip-opt)$/) {
-		# These aliases and option groups also omit charset statements.
-		$skip_charset = 1;
-		}
-	elsif ($opt =~ /^--(?:enable-)?opt$/) {
-		# The option group can re-enable charset statements.
-		$skip_charset = 0;
-		}
-	}
-# Keep other parameters and append only options not already in effect.
-return join(" ", $parameters ? ($parameters) : (),
-	$hex ? () : ('--hex-blob'),
-	$skip_charset ? () : ('--skip-set-charset'));
+my ($charset, $parameters) = @_;
+return $parameters if ($charset ne 'binary');
+return ($parameters ? "$parameters " : "")."--hex-blob --skip-set-charset";
 }
 
 # get_mysql_unicode_charset(&domain, db)
@@ -1652,17 +1618,11 @@ foreach $db (@dbs) {
 	# Keep the dump charset separate from the saved database defaults
 	my ($cs, $err) = &get_mysql_backup_charset($d, $db, $tables);
 	if (!defined($err)) {
-		# Add native hex options only after charset selection succeeds.
-		my $dbparameters = $cs eq 'binary' ?
-			&get_mysql_binary_dump_options(
-				$mymod->{'config'}->{'mysqldump'},
-				$parameters) : $parameters;
-		# Keep table filters and binary log options in the dump.
 		$err = &foreign_call(
 			$mod, "backup_database", $db, $dbfile, 0, 1, undef,
 			$cs, undef, $tables, $d->{'user'},
 			&mysql_single_transaction($d, $db), 0, $allopts->{'skip'},
-			$dbparameters);
+			&get_mysql_dump_parameters($cs, $parameters));
 		# Mark binary dumps for Unicode import; keep DB defaults.
 		$info{'dump_charset_'.$db} = $cs if ($cs eq 'binary');
 		}

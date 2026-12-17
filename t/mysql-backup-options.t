@@ -6,7 +6,6 @@ use Test::More;
 use File::Basename qw(dirname);
 use File::Spec;
 use File::Temp qw(tempdir);
-use Text::ParseWords qw(shellwords);
 use Cwd qw(abs_path);
 use version;
 
@@ -21,52 +20,6 @@ die $@ if ($@);
 die "Failed to load $backups: $!" if (!defined($loaded));
 
 my $dom = { 'id' => 1, 'dom' => 'example.com' };
-
-# split_quoted_string(command)
-# Parses quoted test commands without loading Webmin.
-sub split_quoted_string { return shellwords($_[0]); }
-
-{
-	# Keep each required flag once and honor later overrides.
-	my $required = '--hex-blob --skip-set-charset';
-	is(&get_mysql_binary_dump_options('mysqldump'), $required,
-		'adds both required options when missing');
-	is(&get_mysql_binary_dump_options('mysqldump --hex-blob'),
-		'--skip-set-charset', 'does not duplicate --hex-blob');
-	is(&get_mysql_binary_dump_options('mysqldump --skip-set-charset'),
-		'--hex-blob', 'does not duplicate --skip-set-charset');
-	# Preserve existing flags and unrelated parameters.
-	is(&get_mysql_binary_dump_options('mysqldump '.$required), '',
-		'adds nothing when both options are configured');
-	is(&get_mysql_binary_dump_options('mysqldump', $required), $required,
-		'does not duplicate extra parameters');
-	is(&get_mysql_binary_dump_options('mysqldump --hex-blob', '--source-data=2'),
-		'--source-data=2 --skip-set-charset', 'preserves other extra parameters');
-	# Accept the client's alternate spellings and boolean option values.
-	is(&get_mysql_binary_dump_options('mysqldump --hex_blob=TRUE --set_charset=OFF'),
-		'', 'recognizes boolean values and underscore option names');
-	is(&get_mysql_binary_dump_options('mysqldump --hex-blob --no-set-names'),
-		'', 'recognizes --no-set-names as an alias');
-	# Re-enable required settings when a later option has disabled them.
-	foreach my $options ('--hex-blob=0 --set-charset',
-		'--hex-blob --skip-hex-blob --skip-set-charset --set-charset',
-		'--disable-hex-blob --skip-set-charset --opt',
-		'--hex-blob --skip-hex-blob=1 --skip-set-charset=0',
-		'--hex-blob=0 --skip-set-charset --enable-set-charset') {
-		is(&get_mysql_binary_dump_options('mysqldump '.$options), $required,
-			"corrects conflicting options: $options");
-		}
-	# Accept negated values and groups that supply the required flags.
-	is(&get_mysql_binary_dump_options('mysqldump --skip-hex-blob=0 --set-charset=0'),
-		'', 'recognizes false values on negated options');
-	is(&get_mysql_binary_dump_options('mysqldump --hex-blob --compact'),
-		'', 'compact output already omits charset statements');
-	# Check parameter order and quoting in the configured command.
-	is(&get_mysql_binary_dump_options('mysqldump --skip-set-charset', '--set-charset'),
-		'--set-charset '.$required, 'extra parameters take precedence over command options');
-	is(&get_mysql_binary_dump_options('"/opt/mysql tools/mysqldump" "--hex-blob"'),
-		'--skip-set-charset', 'recognizes quoted command options');
-}
 
 {
 	# Binary dumps need Unicode even with a legacy default charset.
@@ -354,12 +307,13 @@ return version->parse('v'.$_[0]) <=> version->parse('v'.$_[1]);
 		};
 	local *main::require_dom_mysql = sub { return 'mysql'; };
 	local *main::get_dom_remote_mysql_version = sub { return ('8.4.0', 'mysql'); };
-	my $column_rows = [ [ 'posts', 'utf8mb4', 'varchar' ] ];
+	my $unicode_rows = [ [ 'posts', 'utf8mb4', 'varchar' ] ];
+	my $column_rows = $unicode_rows;
 	# execute_dom_sql(&domain, db, sql, [bind-values...])
 	# Supplies column metadata while retaining the binary log fixture.
 	local *main::execute_dom_sql = sub {
 		# Return column charsets independently of DB defaults.
-		return { 'data' => $column_rows }
+		return { 'data' => $_[1] eq 'otherdb' ? $unicode_rows : $column_rows }
 			if ($_[2] =~ /information_schema.COLUMNS/);
 		# Keep binary log coordinates enabled for backup checks.
 		return { 'data' => [ [ 'log_bin', 'ON' ] ] };
@@ -451,33 +405,20 @@ return version->parse('v'.$_[0]) <=> version->parse('v'.$_[1]);
 	is($written_info{'charset_appdb'}, 'latin1',
 		'database default charset is preserved');
 
-	# Allow native JSON and legacy text in the same backup.
+	# Keep coordinates for both databases, but use hex only for the first.
+	$dumpcmd = 'mysql-new';
 	push(@$column_rows, [ 'documents', undef, 'json' ]);
 	@foreign_calls = ( );
 	$ok = &backup_mysql(
-		{ 'template' => 1, 'db_mysql' => 'appdb', 'user' => 'example' },
+		{ 'template' => 1, 'db_mysql' => 'appdb otherdb', 'user' => 'example' },
 		'/tmp/mysql-backup-options-test', { },
 		0, 0, undef, { 'dir' => { 'compression' => 0 }, 'skip' => 0 });
 	ok($ok, 'native JSON and legacy text can be backed up together');
-	($backup_call) = grep { $_->[1] eq 'backup_database' } @foreign_calls;
-	is($backup_call->[7], 'binary', 'JSON mixture uses a binary dump connection');
-	is($backup_call->[-1], '--hex-blob --skip-set-charset',
-		'JSON mixture enables hex output and omits SET NAMES');
-
-	# Configured native options and binary log coordinates must coexist.
-	$dumpcmd = 'mysql-new --hex-blob --skip-set-charset';
-	$main::mysql_source_data_support_cache{$dumpcmd} = 1;
-	$main::mysql_binary_log_status_support_cache{$dumpcmd} = 1;
-	@foreign_calls = ( );
-	$ok = &backup_mysql(
-		{ 'template' => 1, 'db_mysql' => 'appdb', 'user' => 'example' },
-		'/tmp/mysql-backup-options-test', { },
-		0, 0, undef, { 'dir' => { 'compression' => 0 }, 'skip' => 0 });
-	ok($ok, 'binary backup succeeds with options already configured');
-	# Webmin only needs to append coordinates when both native flags exist.
-	($backup_call) = grep { $_->[1] eq 'backup_database' } @foreign_calls;
-	is($backup_call->[-1], '--source-data=2',
-		'only coordinates are appended when native options already exist');
+	my ($mixed, $plain) = grep { $_->[1] eq 'backup_database' } @foreign_calls;
+	is($mixed->[7], 'binary', 'JSON mixture uses a binary dump connection');
+	is($mixed->[-1], '--source-data=2 --hex-blob --skip-set-charset',
+		'binary backups keep the coordinates and both dump options');
+	is($plain->[-1], '--source-data=2', 'binary flags do not carry over to the next database');
 	}
 
 {
