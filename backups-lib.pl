@@ -3770,7 +3770,7 @@ else {
 	# Extract and read domain files
 	if ($wantdoms) {
 		my $vftemp = &transname();
-		&make_dir($vftemp, 0711);
+		&make_dir($vftemp, 0700);
 		my $qvirtfiles = join(" ", map { quotemeta($_) } @virtfiles);
 		if ($cf == 4) {
 			$out = &backquote_command("cd $vftemp && ".
