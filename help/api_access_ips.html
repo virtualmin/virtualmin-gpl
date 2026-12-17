@@ -1,0 +1,14 @@
+<header>Client IP addresses</header>
+
+<p>By default, this account has no IP restrictions of its own. An allow list
+lets it connect only from the listed addresses. A deny list blocks those
+addresses. Enter one IPv4 or IPv6 address or CIDR network per line, such as
+<tt>192.0.2.7</tt> or <tt>192.0.2.0/24</tt>. Webmin's server-wide IP rules still apply.</p>
+
+<p>Behind a reverse proxy, Webmin checks the proxy's IP address by default.
+An allow list must include the proxy to let its clients connect. A deny list
+that includes the proxy blocks all its clients. To check each client's own IP
+address, add the proxy to Webmin's trusted proxies and enable trust for the
+client IP header it sends.</p>
+
+<footer>

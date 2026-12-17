@@ -8,6 +8,9 @@ This program downgrades a Virtualmin Pro system to GPL. It also removes Pro-only
 plugins like Virtualmin Support, Virtualmin WP Workbench, and Virtualmin Podman,
 locks reseller accounts, switches repositories, and reverts the license to GPL.
 
+It asks for confirmation first. Use C<--yes> to skip the prompt, which is
+required when the command runs without a terminal or through the remote API.
+
 =cut
 
 package virtual_server;
@@ -28,6 +31,21 @@ if (!$module_name) {
 	}
 &set_all_text_print();
 @OLDARGV = @ARGV;
+
+# Parse command-line args
+my $yes;
+while (@ARGV > 0) {
+	my $a = shift(@ARGV);
+	if ($a eq "--yes") {
+		$yes = 1;
+		}
+	elsif ($a eq "--help") {
+		&usage();
+		}
+	else {
+		&usage("Unknown parameter $a");
+		}
+	}
 
 # Track whether the package downgrade failed so we can restore the original
 # Pro license and repositories before printing the final summary
@@ -51,16 +69,19 @@ my @lines = (
   "Podman, locks reseller accounts, switches repositories, and reverts the",
   "license to GPL."
 );
-for my $line (@lines) {
-	printf "\e[1;30;41m%-80s\e[0m\n", $line;
+if (!$yes) {
+	# Without a terminal nobody can answer, so refuse instead of guessing
+	-t STDIN ||
+		&usage("Use --yes to downgrade without a confirmation prompt");
+	for my $line (@lines) {
+		printf "\e[1;30;41m%-80s\e[0m\n", $line;
+		}
+	print "Do you want to continue? (y/N): ";
+	my $response = <STDIN>;
+	chomp($response);
+	exit if (lc($response) ne 'y');
+	print "\n";
 	}
-print "Do you want to continue? (y/N): ";
-my $response = <STDIN>;
-chomp($response);
-if (lc($response) ne 'y' && $response ne '') {
-	exit;
-	}
-print "\n";
 
 # Once the downgrade starts, ignore Ctrl+C and let the explicit failure paths
 # handle restoring the original Pro state
@@ -193,6 +214,17 @@ $out =~ s/[\r\n]+/ /g;
 $out =~ s/\s+/ /g;
 $out = &trim($out);
 return length($out) ? $out : $status;
+}
+
+# usage([error])
+# Print command usage, with an optional error, and exit
+sub usage
+{
+print "$_[0]\n\n" if ($_[0]);
+print "Downgrade Virtualmin Pro system to GPL.\n";
+print "\n";
+print "virtualmin downgrade-license [--yes]\n";
+exit(1);
 }
 
 # revert_virtualmin_license_file(&vserial, repo-branch)

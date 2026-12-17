@@ -251,12 +251,13 @@ if (!grep { $_ eq $parent } @{$q->{'parents'} || [ ]}) {
 return undef;
 }
 
-# ensure_btrfs_subvolume(path, &domain)
+# ensure_btrfs_subvolume(path, &domain, [new-mailbox-name])
 # Returns error and a created flag. Existing non-empty directories are never
 # converted automatically because doing so would require a disruptive move.
+# A new mailbox is created as the owner from its already opened parent.
 sub ensure_btrfs_subvolume
 {
-my ($path, $d) = @_;
+my ($path, $d, $new_mailbox) = @_;
 &require_useradmin();
 return wantarray ? ($text{'btrfs_ehomepath'}, 0) :
 		   $text{'btrfs_ehomepath'}
@@ -268,7 +269,8 @@ my $is_domain_home = $path eq $d->{'home'};
 my $err = &repair_btrfs_quota_accounting();
 return wantarray ? ($err, 0) : $err if ($err);
 
-my $id = &quota::btrfs_subvolume_id($path, undef);
+my $id;
+$id = &quota::btrfs_subvolume_id($path, undef) if (!defined($new_mailbox));
 # Existing subvolumes are preserved and only have their membership repaired.
 if (defined($id)) {
 	$err = &assign_btrfs_subvolume_to_parent($path, $d, $id);
@@ -277,7 +279,7 @@ if (defined($id)) {
 	}
 
 # Replace only an empty ordinary directory; populated homes require migration.
-if (-e $path) {
+if (!defined($new_mailbox) && -e $path) {
 	if (!-d $path || -l $path || !&btrfs_directory_is_empty($path)) {
 		my $display_path = &btrfs_format_path($path);
 		my $message = &text('btrfs_eexistinghome', $display_path);
@@ -300,9 +302,17 @@ if (!$is_domain_home) {
 		if (!$parent);
 	push(@create_args, "-i", $parent);
 	}
-push(@create_args, $path);
-my ($out, $cmderr) = &quota::run_btrfs_command(1, @create_args);
-return wantarray ? ($cmderr, 0) : $cmderr if ($cmderr);
+if (defined($new_mailbox)) {
+	# Inherit the quota at creation, including for a mail-only restore.
+	my $cmd = &shell_quote_command_args(
+		"btrfs", @create_args, "./$new_mailbox");
+	my ($out, $ex) = &run_as_domain_user($d, "umask 077 && $cmd 2>&1");
+	return wantarray ? ($out, 0) : $out if ($ex);
+	}
+else {
+	my ($out, $err) = &quota::run_btrfs_command(1, @create_args, $path);
+	return wantarray ? ($err, 0) : $err if ($err);
+	}
 &clear_btrfs_quota_cache();
 # A new domain home must reveal its subvolume ID before its parent can exist.
 if ($is_domain_home) {

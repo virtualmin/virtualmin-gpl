@@ -94,12 +94,19 @@ while(@ARGV > 0) {
 		$unsupported = 1;
 		}
 	elsif ($a eq "--path") {
+		# Reject shell syntax in installer paths.
 		$opts->{'path'} = shift(@ARGV);
-		$opts->{'path'} =~ /^\/\S*$/ ||&usage("Path must start with /");
+		&valid_script_install_path($opts->{'path'}) ||
+			&usage("Path must start with / and contain only ".
+			       "letters, numbers, dots, dashes, underscores ".
+			       "and slashes");
 		}
 	elsif ($a eq "--force-dir") {
 		$forcedir = shift(@ARGV);
-		$forcedir =~ /^\/\S*$/ ||&usage("Forced directory must start with /");
+		&valid_script_install_path($forcedir) ||
+			&usage("Forced directory must start with / and ".
+			       "contain only letters, numbers, dots, dashes, ".
+			       "underscores and slashes");
 		}
 	elsif ($a eq "--db") {
 		$dbtype = shift(@ARGV);
@@ -131,6 +138,9 @@ while(@ARGV > 0) {
 		else {
 			$ovalue = shift(@ARGV);
 			}
+		# Options with their own validated flags cannot be set this way
+		&indexof($oname, "path", "dir", "db", "newdb") < 0 ||
+			&usage("--opt cannot be used to set $oname");
 		$opts->{$oname} = $ovalue;
 		}
 	elsif ($a eq "--upgrade") {
@@ -180,9 +190,11 @@ if (!&master_admin()) {
 	$script->{'avail'} && $script->{'enabled'} ||
 		&usage("Script type $sname is not available to this user");
 	$unsupported && !&can_unsupported_scripts() &&
+	  !&api_access_can_option('install-script-unsupported') &&
 		&usage("Unsupported script versions cannot be installed");
-	$logonly &&
-		&usage("--log-only is only available to the master administrator");
+	$logonly && !&api_access_can_option('install-script-log-only') &&
+		&usage("--log-only is only available to the master administrator ".
+		       "or an API account with install-script-log-only permission");
 	if ($forcedir) {
 		&is_under_directory(&public_html_dir($d), $forcedir) ||
 			&usage("The forced install directory must be under the website root");
@@ -263,9 +275,11 @@ else {
 	}
 
 # Global defaults affect other virtual servers
-if (!&master_admin() && $opts->{'global_def'}) {
+if (!&master_admin() && $opts->{'global_def'} &&
+    !&api_access_can_option('install-script-global')) {
 	&usage("Global default scripts can only be installed by the ".
-	       "master administrator");
+	       "master administrator ".
+	       "or an API account with install-script-global permission");
 	}
 
 # Check domain features

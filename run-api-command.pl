@@ -59,6 +59,15 @@ if (!$module_name) {
 	}
 &require_mail();
 
+if (&is_api_access_user()) {
+	# Use the batch runner that retains the caller's permissions. The Unix
+	# CLI wrapper would lose the API account's restrictions.
+	eval { &run_api_access_batch(\@ARGV); };
+	# Return a failure status for denied commands or failed children.
+	print $@ if ($@);
+	exit($@ ? 1 : 0);
+	}
+
 # Parse command-line args
 $owner = 1;
 @allplans = &list_plans();
@@ -153,6 +162,11 @@ while(@ARGV > 0) {
 		}
 	}
 $apicmd || &usage("Missing command to run");
+# Account commands need direct HTTP dispatch for POST and password checks.
+if (($main::virtualmin_remote_api || $ENV{'VIRTUALMIN_REMOTE_API'}) &&
+    &is_api_account_command($apicmd)) {
+	&usage("Call API account commands directly through the remote API");
+	}
 
 if (@ids) {
 	# Get domains by IDs
@@ -248,8 +262,8 @@ elsif ($disabled eq '0') {
 # Run the command
 @doms || &usage("No matching virtual servers found");
 foreach my $d (@doms) {
-	$cmd = "virtualmin ".$apicmd." --domain $d->{'dom'} ".
-	       join(" ", map { &quotameta_ifneeded($_) } @ARGV);
+	$cmd = &shell_quote_command_args("virtualmin", $apicmd, "--domain",
+		$d->{'dom'}, @ARGV);
 	if ($testmode) {
 		print "Would run $cmd ..\n";
 		}
@@ -290,10 +304,4 @@ if ($virtualmin_pro) {
 print "                           [--test]\n";
 print "                           command [flags]\n";
 exit(1);
-}
-
-sub quotameta_ifneeded
-{
-my ($cmd) = @_;
-return $cmd =~ /[ \t;&<>()]/ ? quotemeta($cmd) : $cmd;
 }

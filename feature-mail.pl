@@ -526,7 +526,7 @@ return 1;
 }
 
 # clone_mail(&domain, &old-domain)
-# Copy all mail aliases and mailboxes from the old domain to the new one
+# Copy the domain's users and, when mail is enabled, its mailboxes and aliases.
 sub clone_mail
 {
 my ($d, $oldd) = @_;
@@ -538,15 +538,37 @@ if ($d->{'alias'} && !$d->{'aliasmail'}) {
 &obtain_lock_mail($d);
 &obtain_lock_cron($d);
 
+# A forwarding rule can name a mailbox that will be cloned later.
+my @users = &list_domain_users($oldd, 1, 0, 0, 0);
+my %newlogin;
+my %localto = ( $oldd->{'user'} => $d->{'user'} );
+foreach my $u (@users) {
+	my $old = $u->{'user'};
+	my $as = &guess_append_style($old, $oldd);
+	my $new = &userdom_name(&remove_userdom($old, $oldd), $d, $as);
+	$newlogin{$old} = $new;
+	next if (!$d->{'mail'});
+	$localto{$old} = &need_extra_user({ %$u, 'user' => $new })
+		? &replace_atsign($new) : $new;
+	if ($mail_system == 0 && $old =~ /\@/) {
+		# Postfix can also address this account by its dash login.
+		my $extra = &replace_atsign($old);
+		my $uid = (getpwnam($extra))[2];
+		$localto{$extra} = $localto{$old}
+			if (defined($uid) && $uid == $u->{'uid'});
+		}
+	}
+
 # Clone all users
 my $ucount = 0;
 my $hb = "$d->{'home'}/$config{'homes_dir'}";
-my $mail_under_home = &mail_under_home();
-foreach my $u (&list_domain_users($oldd, 1, 0, 0, 0)) {
-	my $newu = { %$u };
-	my $as = &guess_append_style($u->{'user'}, $oldd);
-	my $ushort = &remove_userdom($u->{'user'}, $oldd);
-	$newu->{'user'} = &userdom_name($ushort, $d, $as);
+foreach my $u (@users) {
+	my $newu = { %$u, 'user' => $newlogin{$u->{'user'}} };
+	if (!$d->{'mail'}) {
+		delete $newu->{'email'};
+		delete $newu->{'extraemail'};
+		delete $newu->{'to'};
+		}
 	if ($u->{'uid'} == $d->{'uid'}) {
 		# Web management user, so same UID as new domain
 		$newu->{'uid'} = $d->{'uid'};
@@ -590,7 +612,8 @@ foreach my $u (&list_domain_users($oldd, 1, 0, 0, 0)) {
 	# Fix email forwarding destinations
 	my @to;
 	foreach my $t (@{$newu->{'to'}}) {
-		push(@to, &fix_cloned_alias($t, $u->{'user'}, $oldd, $d));
+		push(@to, &fix_cloned_alias($t, $u->{'user'}, $oldd, $d,
+					   \%localto));
 		}
 	$newu->{'to'} = \@to;
 
@@ -602,25 +625,12 @@ foreach my $u (&list_domain_users($oldd, 1, 0, 0, 0)) {
 
 	# Fix home directory permissions
 	if (-d $newu->{'home'} && &is_under_directory($hb, $newu->{'home'})) {
-		&execute_command("chown -R $newu->{'uid'}:$newu->{'gid'} ".
-                       quotemeta($newu->{'home'}));
+		&set_mailbox_home_owner($d, $newu);
 		}
 
 	# Create the user
 	&create_user($newu, $d);
-	&create_mail_file($newu, $d);
-
-	# Clone mail files under /var/mail , if needed
-	if ($mail_under_home) {
-		my $oldmf = &user_mail_file($u);
-		my $newmf = &user_mail_file($newu);
-		my @st = stat($newmf);
-		if (@st && -r $oldmf) {
-			&copy_source_dest($oldmf, $newmf);
-			&set_ownership_permissions(
-				$st[5], $st[5], $st[2]&0777, $newmf);
-			}
-		}
+	&create_mail_file($newu, $d) if ($d->{'mail'});
 
 	# Copy user cron jobs
 	&copy_unix_cron_jobs($newu->{'user'}, $u->{'user'});
@@ -629,40 +639,47 @@ foreach my $u (&list_domain_users($oldd, 1, 0, 0, 0)) {
 	}
 &$second_print(&text('clone_maildone', $ucount));
 
-# Clone all aliases
-&$first_print($text{'clone_mail1'});
-my %already = map { $_->{'from'}, $_ } &list_domain_aliases($d, 0);
-my $acount = 0;
-foreach my $a (&list_domain_aliases($oldd, 1)) {
-	my ($mailbox, $dom) = split(/\@/, $a->{'from'});
-	my @to;
-	foreach my $t (@{$a->{'to'}}) {
-		push(@to, &fix_cloned_alias($t, $a->{'from'}, $oldd, $d));
+# Copy email aliases only when mail is enabled.
+if ($d->{'mail'}) {
+	&$first_print($text{'clone_mail1'});
+	my %already = map { $_->{'from'}, $_ } &list_domain_aliases($d, 0);
+	my $acount = 0;
+	foreach my $a (&list_domain_aliases($oldd, 1)) {
+		my ($mailbox, $dom) = split(/\@/, $a->{'from'});
+		my @to;
+		foreach my $t (@{$a->{'to'}}) {
+			push(@to, &fix_cloned_alias($t, $a->{'from'}, $oldd,
+						   $d, \%localto));
+			}
+		my $newa = { 'from' => $mailbox."\@".$d->{'dom'},
+				'cmt' => $a->{'cmt'},
+				'to' => \@to };
+		if (!$already{$newa->{'from'}}) {
+			&create_virtuser($newa);
+			$acount++;
+			}
 		}
-	my $newa = { 'from' => $mailbox."\@".$d->{'dom'},
-			'cmt' => $a->{'cmt'},
-			'to' => \@to };
-	if (!$already{$newa->{'from'}}) {
-		&create_virtuser($newa);
-		$acount++;
-		}
+	&break_autoreply_alias_links($d);
+	&create_autoreply_alias_links($d);
+	&sync_alias_virtuals($d);
+	&$second_print(&text('clone_maildone', $acount));
 	}
-&break_autoreply_alias_links($d);
-&create_autoreply_alias_links($d);
-&sync_alias_virtuals($d);
-&$second_print(&text('clone_maildone', $acount));
 
 &release_lock_cron($d);
 &release_lock_mail($d);
 return 1;
 }
 
-# fix_cloned_alias(dest, from, &old-domain, &domain)
+# fix_cloned_alias(dest, from, &old-domain, &domain, &local-logins)
 sub fix_cloned_alias
 {
-my ($t, $from, $oldd, $d) = @_;
+my ($t, $from, $oldd, $d, $localto) = @_;
 my ($atype, $adest) = &alias_type($t, $from);
 if ($atype == 1) {
+	# Mail for the old administrator goes to the clone's administrator.
+	if ($t eq "$oldd->{'user'}\@$oldd->{'dom'}") {
+		return "$d->{'user'}\@$d->{'dom'}";
+		}
 	$t =~ s/\@\Q$oldd->{'dom'}\E$/\@$d->{'dom'}/;
 	}
 elsif ($atype == 2 || $atype == 3 || $atype == 4 ||
@@ -678,6 +695,11 @@ elsif ($atype == 2 || $atype == 3 || $atype == 4 ||
 			&rename_logged($oldadest, $newadest);
 			}
 		}
+	}
+elsif ($atype == 7 || ($atype == 10 && $t ne "./Maildir/")) {
+	# Redirect local delivery only when the destination was cloned.
+	my $login = $atype == 7 ? &unescape_user($adest) : $from;
+	$t = "\\".&escape_user($localto->{$login}) if (exists $localto->{$login});
 	}
 elsif ($atype == 13) {
 	$t =~ s/\Q$oldd->{'id'}\E/$d->{'id'}/;
@@ -2022,7 +2044,7 @@ sub create_mail_file
 {
 my ($user, $d, $nofolders) = @_;
 &require_mail();
-my $mf;
+my ($mf, $mfreal);
 my $md;
 my ($uid, $gid) = ($user->{'uid'}, $user->{'gid'});
 my @rv;
@@ -2071,8 +2093,9 @@ elsif ($mail_system == 2) {
 		}
 	}
 
+my $inhome = $user->{'home'} && ($mf || $md || '') =~ /^\Q$user->{'home'}\E\//;
 if ($mf) {
-	if (!-r $mf) {
+	if (!$inhome && !-r $mf) {
 		# Create the mailbox, owned by the user
 		if ($mfreal) {
 			# Create real file, and link to it
@@ -2093,7 +2116,7 @@ if ($mf) {
 	@rv = ( $mf, 0 );
 	}
 elsif ($md) {
-	if (!-d $md) {
+	if (!$inhome && !-d $md) {
 		# Create the Maildir, owned by the user
 		my $d;
 		&unlink_file($md);
@@ -2105,6 +2128,7 @@ elsif ($md) {
 	@rv = ( $md, 1 );
 	}
 
+my $umail;
 if (-d $user->{'home'}) {
 	# Create Usermin ~/mail directory (if installed)
 	if (&foreign_installed("usermin")) {
@@ -2117,17 +2141,13 @@ if (-d $user->{'home'}) {
 		&read_file("$usermin::config{'usermin_dir'}/$mod/uconfig",
 			   \%uconfig);
 		my $umd = $uconfig{'mailbox_dir'} || "mail";
-		my $umail = "$user->{'home'}/$umd";
-		if (!-e $umail) {
-			&make_dir($umail, 0755);
-			&set_ownership_permissions($uid, $gid, undef, $umail);
-			}
+		$umail = "$user->{'home'}/$umd";
 		}
 	}
 
 # Create spam, virus, drafts, sent and trash Maildir sub-directories
+my @folders;
 if ($md && $md =~ /\/Maildir$/ && !$nofolders) {
-	my @folders;
 	foreach my $n ("trash", "drafts", "sent") {
 		my $tname = $config{$n.'_folder'};
 		$tname ||= $n;
@@ -2153,6 +2173,48 @@ if ($md && $md =~ /\/Maildir$/ && !$nofolders) {
 			push(@folders, "$md/$1");
 			}
 		}
+	}
+
+# A home the mailbox user cannot write to gets the top of its mail store, a
+# file or a directory, from the domain owner. Root then gives the opened entry
+# to the user, but only while the domain owner still owns it, so swapping in a
+# link gains nothing.
+my ($top) = $inhome && ($mf || $md) =~ /^(\Q$user->{'home'}\E\/[^\/]+)/;
+if ($top && !-e $top && $d->{'uid'} && !&is_readonly_mode() &&
+    !&write_as_mailbox_user($user, sub { -w $user->{'home'} })) {
+	my $fh = &write_as_domain_user($d, sub {
+		&make_dir($top, 0700) if ($top ne $mf);
+		sysopen(my $h, $top, Fcntl::O_RDONLY() | Fcntl::O_NOFOLLOW() |
+			($top eq $mf ? Fcntl::O_CREAT() | Fcntl::O_EXCL()
+				     : Fcntl::O_DIRECTORY()), 0600) || return;
+		return $h;
+		});
+	if ($fh && (stat($fh))[4] == $d->{'uid'} && chown($uid, $gid, $fh) &&
+	    $top eq $md) {
+		&write_as_mailbox_user($user, sub {
+			foreach my $s ("cur", "tmp", "new") {
+				&make_dir("$md/$s", 0700);
+				}
+			});
+		}
+	}
+
+# Create mail in the user's home with the mailbox user's permissions.
+# Use Perl's open and unlink here. Webmin's unlink_file and close_tempfile
+# can start a shell that switches back to root.
+&write_as_mailbox_user($user, sub {
+	return if (&is_readonly_mode());
+	if ($inhome && $mf && !-e $mf) {
+		# Just one file
+		unlink($mf);
+		open(my $fh, ">", $mf) && close($fh);
+		&set_ownership_permissions($uid, $gid, 0600, $mf);
+		}
+	if ($inhome && $md && !-d $md) {
+		# Create the Maildir, owned by the user
+		unlink($md);
+		unshift(@folders, $md);
+		}
 
 	# Actually create the folders
 	my @subs;
@@ -2162,22 +2224,19 @@ if ($md && $md =~ /\/Maildir$/ && !$nofolders) {
 			}
 		next if (-d $f);
 		foreach $d ($f, "$f/cur", "$f/tmp", "$f/new") {
-			&make_dir($d, 0700, 1);
+			&make_dir_recursive($d, 0700);
 			&set_ownership_permissions($uid, $gid, undef, $d);
 			}
 		}
+	&make_dir($umail, 0755) if ($umail && !-e $umail);
 
-	# Create subscriptions file for Dovecot
-	if (@subs && !-e "$md/subscriptions") {
-		&open_tempfile(SUBS, ">$md/subscriptions");
-		foreach my $s (@subs) {
-			&print_tempfile(SUBS, $s."\n");
-			}
-		&close_tempfile(SUBS);
-		&set_ownership_permissions($uid, $gid, undef,
-					   "$md/subscriptions");
+	# Create subscriptions file for Dovecot, removed if the quota is full
+	if (@subs && !-e "$md/subscriptions" &&
+	    open(my $fh, ">", "$md/subscriptions")) {
+		print $fh map { $_."\n" } @subs;
+		close($fh) || unlink("$md/subscriptions");
 		}
-	}
+	});
 
 return @rv;
 }
@@ -2215,7 +2274,15 @@ sub delete_mail_file
 &mailboxes::delete_user_index_files($_[0]->{'user'});
 
 my $umf = &user_mail_file($_[0]);
-if ($umf) {
+if ($umf && $_[0]->{'home'} && $umf =~ /^\Q$_[0]->{'home'}\E\//) {
+	# Remove mail in the home with the mailbox user's permissions.
+	my $user = $_[0];
+	if ($user->{'uid'} && $user->{'gid'} && !&is_readonly_mode()) {
+		require File::Path;
+		&write_as_mailbox_user($user, sub { File::Path::remove_tree($umf) });
+		}
+	}
+elsif ($umf) {
 	&system_logged("rm -rf ".quotemeta($umf));
 	}
 my $noat;
@@ -3139,7 +3206,18 @@ while(<UFILE>) {
 		# subvolume before quota setup runs as part of user creation.
 		my $btrfs_restore_err =
 			&convert_btrfs_restored_user_home($uinfo, $d);
-		&error($btrfs_restore_err) if ($btrfs_restore_err);
+		if ($btrfs_restore_err) {
+			# Report the failure and restore the remaining logins.
+			push(@errs, &html_escape($uinfo->{'user'}).": ".
+				    $btrfs_restore_err);
+			next;
+			}
+
+		# A mail-only backup has no home data. Create a missing home
+		# before Usermin settings are written into it. The old logins
+		# are already deleted, so restore this one even if that fails.
+		my ($home_err) = &make_mailbox_home_dir($d, $uinfo, 0700);
+		push(@errs, $home_err) if ($home_err);
 
 		# Create the user, which will also add any configured DB account
 		&create_user($uinfo, $d);
@@ -3521,8 +3599,7 @@ my $hb = "$d->{'home'}/$config{'homes_dir'}";
 foreach $u (&list_domain_users($d, 1)) {
 	if (-d $u->{'home'} && &is_under_directory($hb, $u->{'home'}) &&
 	    (!$opts->{'mailuser'} || $u->{'user'} eq $foundmailuser)) {
-		&execute_command("chown -R $u->{'uid'}:$u->{'gid'} ".
-		       quotemeta($u->{'home'}));
+		&set_mailbox_home_owner($d, $u);
 		}
 	}
 

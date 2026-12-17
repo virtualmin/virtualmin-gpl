@@ -1,0 +1,25 @@
+<header>Additional FastCGI sockets</header>
+
+With Apache 2.4.46 or later and <tt>mod_proxy_fcgi</tt>, sites can send
+FastCGI requests to their own PHP-FPM and fcgiwrap sockets and to any Unix
+sockets their template allows. Requests to other Unix sockets return HTTP
+503. This setting leaves FastCGI over TCP unrestricted. <p>
+
+When the list changes, existing websites are updated and Apache reloads, so
+removing a path takes that access away again. <p>
+
+Enter one absolute path per line, without spaces, wildcards or symbolic links.
+The socket can be created later, but every directory in its path must already
+exist. Group and other users must have no write permission on those
+directories. By default, no directory in the path may belong to a domain
+owner. The socket itself may belong to the application user. <p>
+
+Allowing domain-owned socket directories lets the list include sockets inside
+directories that belong to a domain owner. That owner can replace the socket
+with a link to any other socket Apache can reach, such as another site's
+PHP-FPM pool. Requests would then run code as that site's Unix user. On a
+shared server, allow this only for owners you trust with the other sites. It
+is off by default. Disabling it again is refused while the list still contains
+such a path. <p>
+
+<footer>

@@ -69,6 +69,9 @@ elsif ($in{'clone'}) {
 ($editmode) = grep { $_->[0] eq $in{'editmode'} } @editmodes;
 $editmode || &error($text{'tmpl_eeditmode'});
 
+# Keep the previous settings before the parser updates the template in place.
+my %oldtmpl = %$tmpl;
+
 # Validate and store all inputs
 $oldname = $tmpl->{'name'};
 &error_setup($text{'tmpl_err'});
@@ -101,7 +104,7 @@ if ($in{'cloneof'} || $in{'cp'}) {
 # Call post-save function
 $psfunc = "postsave_template_".$in{'editmode'};
 if (defined(&$psfunc)) {
-	&$psfunc($tmpl);
+	&$psfunc($tmpl, \%oldtmpl);
 	}
 
 # Update all Webmin users for domains on this template, if a template

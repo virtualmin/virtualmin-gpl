@@ -282,8 +282,9 @@ if (&need_php_wrappers($d, $mode)) {
 	&create_php_wrappers($d, $mode);
 	}
 
-# Setup PHP-FPM pool
-if ($mode eq "fpm" && $oldmode ne "fpm") {
+# Create the PHP-FPM pool when enabling FPM or if its config file is missing
+my $fpmfile = $mode eq "fpm" ? &get_php_fpm_config_file($d) : undef;
+if ($mode eq "fpm" && ($oldmode ne "fpm" || !-r $fpmfile)) {
 	&create_php_fpm_pool($d);
 	}
 elsif ($mode ne "fpm") {
@@ -651,6 +652,9 @@ foreach my $p (@ports) {
 	&flush_file_lines();
 	}
 
+# Refresh the socket rule after creating or removing the domain's pool.
+&save_domain_fcgi_socket_limit($d);
+
 # Update PHP mode cache
 $d->{'php_mode'} = $mode;
 &sync_alias_domain_php_mode($d);
@@ -911,27 +915,38 @@ if (defined(&supports_resource_limits) && &supports_resource_limits()) {
 &set_php_wrappers_writable($d, 0);
 }
 
-# set_php_wrappers_writable(&domain, flag, [subdomains-too])
+# set_php_wrappers_writable(&domain, flag, [subdomains-too], [deleting-home])
 # If possible, make PHP wrapper scripts mutable or immutable
 sub set_php_wrappers_writable
 {
-my ($d, $writable, $subs) = @_;
+my ($d, $writable, $subs, $deleting) = @_;
 if (&has_command("chattr")) {
-	foreach my $dir ("$d->{'home'}/fcgi-bin", &cgi_bin_dir($d)) {
+	my $update = sub {
+		my ($dir) = @_;
 		foreach my $f (glob("$dir/php?.*cgi")) {
-			my @st = stat($f);
+			my @st = lstat($f);
+			next if ($deleting && (!-f _ || $st[3] != 1));
 			if (-r $f && !-l $f && $st[4] == $d->{'uid'}) {
-				&system_logged("chattr ".
-				   ($writable ? "-i" : "+i")." ".quotemeta($f).
-				   " >/dev/null 2>&1");
+				my $flag = $writable ? "-i" : "+i";
+				&system_logged("chattr $flag ".&shell_quote_command_args($f).
+					       " >/dev/null 2>&1");
 				}
+			}
+		};
+	foreach my $dir ("$d->{'home'}/fcgi-bin", &cgi_bin_dir($d)) {
+		if ($deleting) {
+			# Unlock wrappers only inside a verified directory.
+			&in_domain_home($d, $dir, sub { $update->(".") });
+			}
+		else {
+			$update->($dir);
 			}
 		}
 	if ($subs) {
 		# Also do sub-domains, as their CGI directories are under
 		# parent's domain.
 		foreach my $sd (&get_domain_by("subdom", $d->{'id'})) {
-			&set_php_wrappers_writable($sd, $writable);
+			&set_php_wrappers_writable($sd, $writable, 0, $deleting);
 			}
 		}
 	}
@@ -1770,6 +1785,7 @@ my ($d, $modetype) = @_;
 sub save_domain_php_children
 {
 my ($d, $children, $nowritable) = @_;
+return 0 if ($children !~ /^[0-9]+\z/);
 my $p = &domain_has_website($d);
 if ($p && $p ne 'web') {
 	return &plugin_call($p, "feature_save_web_php_children", $d,
@@ -2548,9 +2564,127 @@ if ($socket =~ /^\//) {
 	&save_php_fpm_config_value($d, "listen.owner", $d->{'user'});
 	&save_php_fpm_config_value($d, "listen.group", $d->{'ugroup'});
 	}
+
+# Lock the virtual host again now that the new pool address is on disk.
+&obtain_lock_web($d);
+&save_domain_fcgi_socket_limit($d);
+&release_lock_web($d);
 &register_post_action(\&restart_php_fpm_server, $conf, $d->{'id'});
 &register_post_action(\&restart_apache);
 
+return undef;
+}
+
+# save_domain_fcgi_socket_limit(&domain)
+# Update the FastCGI socket rule for the domain's HTTP and HTTPS virtual hosts.
+# Return 1 if any virtual host changed, or 0 otherwise.
+sub save_domain_fcgi_socket_limit
+{
+my ($d) = @_;
+# A shared alias resolves to its target's virtual host and uses its rule.
+return 0 if ($d->{'alias_mode'});
+my $tmpl = &get_template($d->{'template'});
+
+# The rule relies on mod_proxy_fcgi aborting a request on an expression
+# error. Apache has done this since 2.4.46.
+my $rule;
+if ($apache::all_httpd_modules{'mod_proxy_fcgi'} &&
+    &compare_versions($apache::site{'fullversion'}, "2.4.46") >= 0) {
+	# Start with the template's extra sockets.
+	my $pool;
+	my $listen = &get_php_fpm_config_value($d, "listen", \$pool);
+	my @socks = split(/\t/, $tmpl->{'web_fcgisockets'});
+	# Add the pool's own Unix socket. A pool listening on TCP adds no path.
+	if ($listen =~ m{^\s*(["']?)(/.*?)\1\s*(?:;.*)?$}) {
+		my ($quote, $socket) = ($1, $2);
+		# FPM reads double-quoted escapes before expanding $pool.
+		$socket =~ s/\\([\$"\\])/$1/g if ($quote eq '"');
+		$socket =~ s/\$pool/$pool/g if (defined($pool));
+		unshift(@socks, $socket);
+		}
+	# Derive the path from the site ID. The saved path may still name
+	# an old socket in a directory the site owner can write to.
+	push(@socks, &get_fcgiwrap_socket_file($d)) if ($d->{'fcgiwrap_port'});
+	# A site can select its FastCGI handler in .htaccess. Apache records
+	# the socket path for that request in uds_path.
+	$rule = "\"note('uds_path') != ''";
+	foreach my $socket (@socks) {
+		# Keep ordinary paths readable. Encode special characters so
+		# Apache treats the entire path as a literal.
+		my $literal = $socket =~ m{^[\w./+:@ -]+\z} ? "'$socket'" :
+			"unbase64('".&encode_base64($socket, 'noeol')."')";
+		$rule .= " && note('uds_path') != ".$literal;
+		}
+	# Only an unlisted path reaches file(). Reading a child of /dev/null
+	# always fails, so mod_proxy_fcgi aborts the request with HTTP 503.
+	$rule .= " && file('/dev/null/fcgi-socket-of-another-site') == ''\"".
+		" VIRTUALMIN_FCGI_SOCKET_LIMIT 1";
+	}
+
+# Update each virtual host. Remove the rule if Apache cannot enforce it.
+my @ports = ( $d->{'web_port'},
+	      $d->{'ssl'} ? ( $d->{'web_sslport'} ) : ( ) );
+my $changed = 0;
+foreach my $p (@ports) {
+	my ($virt, $vconf, $conf) = &get_apache_virtual($d->{'dom'}, $p);
+	next if (!$virt);
+	my @old = &apache::find_directive("ProxyFCGISetEnvIf", $vconf);
+	# The marker at the end identifies the directive Virtualmin manages.
+	my @new = grep { !/" VIRTUALMIN_FCGI_SOCKET_LIMIT 1$/ } @old;
+	push(@new, $rule) if ($rule);
+	# Avoid rewriting the file when the rule is already current.
+	next if (join(" ", @old) eq join(" ", @new));
+	&apache::save_directive("ProxyFCGISetEnvIf", \@new, $vconf, $conf);
+	&flush_file_lines($virt->{'file'});
+	$changed = 1;
+	}
+return $changed;
+}
+
+# parse_fcgi_socket_paths(&value, [allow-domain-owned-directories])
+# Validate whitespace-separated paths. On success, store them with tabs and
+# return undef. On error, return the message and keep the original input.
+sub parse_fcgi_socket_paths
+{
+my ($value, $allow_owned) = @_;
+return $text{'newweb_efcgisocketowners'}
+	if (defined($allow_owned) && $allow_owned !~ /\A[01]?\z/);
+my @sockets = split(" ", $$value);
+foreach my $socket (@sockets) {
+	my $err = &check_fcgi_socket_path($socket, $allow_owned);
+	return $err if ($err);
+	}
+$$value = join("\t", @sockets);
+return undef;
+}
+
+# check_fcgi_socket_path(path, [allow-domain-owned-directories])
+# Return an error for an invalid template socket path, or undef on success.
+# The application may create the socket after the template is saved.
+sub check_fcgi_socket_path
+{
+my ($path, $allow_owned) = @_;
+
+# Require a literal absolute path without . or .. components.
+$path =~ /^(\/[\w.+:@-]+)+\z/ && $path !~ /\/\.\.?(\/|$)/ ||
+	return &text('newweb_efcgisock', &html_escape($path));
+
+# Inspect the entry itself so a link to a socket is rejected too.
+return &text('newweb_efcgisocklink', $path) if (-l $path);
+return &text('newweb_efcgisock', $path) if (-e $path && !-S $path);
+
+# Check every directory up to the root. A domain owner with write access
+# to any ancestor could replace the socket or a directory leading to it.
+for(my $dir = $path; $dir =~ s/\/[^\/]+$//; ) {
+	my @st = lstat($dir || "/");
+	return &text('newweb_efcgisocklink', $path) if (@st && -l _);
+	@st && -d _ && !($st[2] & 022) ||
+		return &text('newweb_efcgisockdir', $path, $dir || "/");
+	if (!$allow_owned && &get_domain_by("uid", $st[4])) {
+		# A domain owner's directory needs explicit trust.
+		return &text('newweb_efcgisockowner', $path, $dir || "/");
+		}
+	}
 return undef;
 }
 
@@ -2754,14 +2888,15 @@ else {
 	}
 }
 
-# get_php_fpm_config_value(&domain, name)
+# get_php_fpm_config_value(&domain, name, [&pool-name])
 # Returns the value of a config setting from the domain's pool file
+# The optional output holds the section name, used to expand $pool.
 sub get_php_fpm_config_value
 {
-my ($d, $name) = @_;
+my ($d, $name, $poolref) = @_;
 my $conf = &get_php_fpm_config($d);
 return undef if (!$conf);
-return &get_php_fpm_pool_config_value($conf, $d->{'id'}, $name);
+return &get_php_fpm_pool_config_value($conf, $d->{'id'}, $name, $poolref);
 }
 
 # list_php_fpm_config_values(&domain)
@@ -2774,15 +2909,24 @@ return undef if (!$conf);
 return &list_php_fpm_pool_config_values($conf, $d->{'id'});
 }
 
-# get_php_fpm_pool_config_value(&conf, domain-id, name)
+# get_php_fpm_pool_config_value(&conf, domain-id, name, [&pool-name])
 # Returns the value of a config setting from any pool file
+# The optional output holds the section name for that setting.
 sub get_php_fpm_pool_config_value
 {
-my ($conf, $id, $name) = @_;
+my ($conf, $id, $name, $poolref) = @_;
 my $file = $conf->{'dir'}."/".$id.".conf";
 my $lref = &read_file_lines($file, 1);
+my $pool;
 foreach my $l (@$lref) {
+	if ($poolref && $l =~ /^\s*\[(["']?)(.+?)\1\]\s*(?:;.*)?$/) {
+		# Track the current section. A custom pool can have a different
+		# name from its config file.
+		$pool = $2;
+		$pool =~ s/\\([\$"\\])/$1/g if ($1 eq '"');
+		}
 	if ($l =~ /^\s*(\S+)\s*=\s*(.*)/ && $1 eq $name) {
+		$$poolref = $pool if ($poolref);
 		return $2;
 		}
 	}
@@ -3578,8 +3722,8 @@ return "&nbsp;&nbsp;" .
 }
 
 # startstop_fpm()
-# Returns a hash containing the current status of the PHP-FPM services and short
-# and long descriptions for the action to switch statuses
+# Returns PHP-FPM service hashrefs with status and action labels. The init
+# name identifies each monitor; the version remains the action ID.
 sub startstop_fpm
 {
 return () if (!&domain_has_website());	# No website feature enabled
@@ -3595,6 +3739,7 @@ foreach my $fpm (&list_php_fpm_configs()) {
 		push(@rv, { 'status' => 1,
 			    'feature' => 'fpm',
 			    'id' => $fpm->{'version'},
+			    'init' => $fpm->{'init'},
 			    'name' => &text('index_fpmname', $fpm->{'version'}),
 			    'desc' => $text{'index_fpmstop'},
 			    'restartdesc' => $text{'index_fpmrestart'},
@@ -3606,6 +3751,7 @@ foreach my $fpm (&list_php_fpm_configs()) {
 		push(@rv, { 'status' => 0,
 			    'feature' => 'fpm',
 			    'id' => $fpm->{'version'},
+			    'init' => $fpm->{'init'},
 			    'name' => &text('index_fpmname', $fpm->{'version'}),
 			    'desc' => $text{'index_fpmstart'},
 			    'longdesc' => &text('index_fpmstartdesc',

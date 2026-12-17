@@ -94,9 +94,11 @@ else {
 	}
 
 # Global defaults affect other virtual servers
-if (!&master_admin() && $sinfo->{'opts'}->{'global_def'}) {
+if (!&master_admin() && $sinfo->{'opts'}->{'global_def'} &&
+    !&api_access_can_option('start-stop-script-global')) {
 	&usage("Global default scripts can only be managed by the ".
-	       "master administrator");
+	       "master administrator ".
+	       "or an API account with start-stop-script-global permission");
 	}
 
 # Do the action
@@ -115,9 +117,12 @@ elsif ($mode eq "stop") {
 	}
 elsif ($mode eq "restart") {
 	&$first_print("Restarting server for $script->{'desc'} ..");
-	&{$script->{'stop_server_func'}}($d, $sinfo->{'opts'});
-	sleep(1);	# Give it time to shut down
-	$err = &{$script->{'start_server_func'}}($d, $sinfo->{'opts'});
+	$err = &{$script->{'stop_server_func'}}($d, $sinfo->{'opts'});
+	if (!$err) {
+		# Start again only after the stop succeeds.
+		sleep(1);	# Give it time to shut down
+		$err = &{$script->{'start_server_func'}}($d, $sinfo->{'opts'});
+		}
 	}
 if ($err) {
 	&$second_print(".. failed : $err");

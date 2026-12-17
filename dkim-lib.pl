@@ -1137,7 +1137,7 @@ sub add_domain_dkim_record
 {
 my ($d, $dkim, $recs, $file) = @_;
 my ($dkrec, $selrecs) = &has_domain_dkim_record($d, $dkim, $recs);
-my $selrec = @$seclrecs ? $selrecs->[0] : undef;
+my $selrec = $selrecs->[0];
 my $withdot = $d->{'dom'}.'.';
 my $pubkey = &get_dkim_dns_pubkey($dkim, $d);
 
@@ -1429,12 +1429,15 @@ else {
 		}
 	my $keyfile = $keydir."/".$d->{'id'}.".dkim-key";
 	my $keyline = "$d->{'id'}\t$d->{'dom'}:$dkim->{'selector'}:$keyfile";
-	if ($kidx < 0 && $key) {
-		# Need to add
+	if ($key) {
+		# Write the private key for both new and existing entries
 		&open_lock_tempfile(PRIVKEY, ">$keyfile");
 		&print_tempfile(PRIVKEY, $key);
 		&close_tempfile(PRIVKEY);
 		&set_dkim_keyfile_permissions($keyfile);
+		}
+	if ($kidx < 0 && $key) {
+		# Need to add
 		push(@$klref, $keyline);
 		}
 	elsif ($kidx >= 0 && !$key) {

@@ -94,9 +94,18 @@ else {
 my $file = $tmpl->{'file'} || $module_config_file;
 &lock_file($file);
 
+# Keep the previous values for the hooks that update existing domains.
+my %oldtmpl = %$tmpl;
+
 # Update the template
 for($i=0; $i<scalar(@names); $i++) {
 	$tmpl->{$names[$i]} = $values[$i];
+	}
+# Check the final list and ownership setting together, in either argument order.
+if (grep { $_ eq 'web_fcgisockets' || $_ eq 'web_fcgisocketowners' } @names) {
+	my $err = &parse_fcgi_socket_paths(\$tmpl->{'web_fcgisockets'},
+					  $tmpl->{'web_fcgisocketowners'});
+	&usage(&html_tags_to_text($err)) if ($err);
 	}
 &save_template($tmpl);
 
@@ -110,7 +119,7 @@ if ($fixoptions) {
 foreach my $f (@features) {
 	$psfunc = "postsave_template_".$f;
 	if (defined(&$psfunc)) {
-		&$psfunc($tmpl);
+		&$psfunc($tmpl, \%oldtmpl);
 		}
 	}
 

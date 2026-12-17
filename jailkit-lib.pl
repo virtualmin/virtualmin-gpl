@@ -324,7 +324,7 @@ foreach my $file ($dir."/etc/passwd", $dir."/etc/shadow") {
 	}
 }
 
-# modify_jailkit_user(&domain, username)
+# modify_jailkit_user(&domain, &user)
 # Update a real Unix user in a jailed domain to have the correct jailed
 # shell and home directory
 sub modify_jailkit_user
@@ -344,6 +344,13 @@ $user->{'home'} = $dir."/.".$user->{'home'}
 &foreign_call($usermodule, "making_changes");
 &foreign_call($usermodule, "modify_user", $olduser, $user);
 &foreign_call($usermodule, "made_changes");
+if (&need_extra_user($user)) {
+	my $extrauser = { %$user };
+	$extrauser->{'user'} = &replace_atsign($extrauser->{'user'});
+	if ($extrauser->{'user'} ne $user->{'user'}) {
+		&modify_jailkit_user($d, $extrauser);
+		}
+	}
 }
 
 # copy_jailkit_files(&domain, [dir])

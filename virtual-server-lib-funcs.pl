@@ -26,7 +26,7 @@ foreach my $lib ("scripts", "resellers", "admins", "users", "simple", "s3",
 		 "ratelimit", "cloud", "google", "gcs", "dropbox", "copycert",
 		 "jailkit", "ports", "bb", "dnscloud", "dnscloudpro",
 		 "smtpcloud", "pro-tip", "azure", "remotedns", "drive",
-		 "acme", "api-create-domain", "btrfs") {
+		 "acme", "api-create-domain", "api-access", "btrfs") {
 	my $libfile = "$virtual_server_root/pro/$lib-lib.pl";
 	if (!-r $libfile) {
 		$libfile = "$virtual_server_root/$lib-lib.pl";
@@ -249,6 +249,14 @@ if ($rv) {
 	$d = &get_domain($d->{'id'}, undef, 1);
 	}
 return $d;
+}
+
+# get_top_domain(&domain)
+# Returns the top-level server that owns this domain.
+sub get_top_domain
+{
+my ($d) = @_;
+return $d && $d->{'parent'} ? &get_domain($d->{'parent'}) : $d;
 }
 
 # complete_domain(&domain)
@@ -1077,6 +1085,10 @@ if ($d) {
 	&read_file_cached($qfile, \%qcache);
 	foreach $u (@users) {
 		$u->{'quota_cache'} = $qcache{$u->{'user'}."_quota"};
+		# A missing Btrfs home has no live quota to read.
+		$u->{'quota'} = $u->{'quota_cache'}
+			if ($u->{'quota_cache'} && !$u->{'quota'} &&
+			    &has_btrfs_quotas() && !-e $u->{'home'});
 		}
 	}
 
@@ -1327,7 +1339,8 @@ foreach my $dt (&unique(map { $_->{'type'} } &domain_databases($d))) {
 	eval {
 		local $main::error_must_die = 1;
 		my @dbs = map { $_->{'name'} }
-			      grep { $_->{'type'} eq $dt } @{$user->{'dbs'}};
+			      grep { $_->{'type'} eq $dt }
+			      &filter_user_databases($d, $user->{'dbs'});
 		if (&indexof($dt, &list_database_plugins()) < 0) {
 			# Create in core database
 			my $crfunc = "create_${dt}_database_user";
@@ -1689,7 +1702,8 @@ if ($_[1] && !$_[0]->{'domainowner'}) {
 		eval {
 			local $main::error_must_die = 1;
 			my @dbs = map { $_->{'name'} }
-				 grep { $_->{'type'} eq $dt } @{$_[0]->{'dbs'}};
+				 grep { $_->{'type'} eq $dt }
+				 &filter_user_databases($_[1], $_[0]->{'dbs'});
 			next if (!@dbs);
 			if (&indexof($dt, &list_database_plugins()) < 0) {
 				# Create in core database
@@ -1816,6 +1830,9 @@ my ($user, $olduser, $d, $noaliases) = @_;
 
 # Users owned by a feature plugin cannot be modified by core
 return if ($user->{'feature_user'} || $user->{'noactions'});
+
+# Try to restore a missing home. Account edits and locking must still work.
+my (undef, $newhome) = &make_mailbox_home_dir($d, $user, 0700);
 
 # Rename any of his cron jobs
 &rename_unix_cron_jobs($user->{'user'}, $olduser->{'user'});
@@ -2040,10 +2057,17 @@ if ($config{'generics'} && $echanged) {
 &sync_alias_virtuals($d);
 NOALIASES:
 
-# Save his quotas if changed (unless this is the domain owner)
+# If user was renamed, the in-memory cache of quotas mapped by username is
+# no longer valid
+if ($user->{'user'} ne $olduser->{'user'}) {
+	&flush_quota_caches();
+	}
+
+# Apply changed quotas and restore the limit on a recreated Btrfs home.
 if ($d && $user->{'user'} ne $d->{'user'} &&
     !$user->{'noquota'} &&
-    $user->{'quota'} != $olduser->{'quota'}) {
+    ($user->{'quota'} != $olduser->{'quota'} ||
+     $newhome && $user->{'quota'} && &has_btrfs_quotas())) {
 	&set_user_quotas($user->{'user'}, $user->{'quota'}, $d);
 	if ($user->{'user'} ne $olduser->{'user'}) {
 		&update_user_quota_cache($olduser, $user, 1);
@@ -2439,7 +2463,8 @@ if ($_[2] && !$_[0]->{'domainowner'} &&
      $_[0]->{'user'} ne $_[1]->{'user'})) {
 	foreach my $dt (&unique(map { $_->{'type'} } &domain_databases($_[2]))) {
 		my @dbs = map { $_->{'name'} }
-				 grep { $_->{'type'} eq $dt } @{$_[0]->{'dbs'}};
+				 grep { $_->{'type'} eq $dt }
+				 &filter_user_databases($_[2], $_[0]->{'dbs'});
 		my @olddbs = map { $_->{'name'} }
 				 grep { $_->{'type'} eq $dt } @{$_[1]->{'dbs'}};
 		my $plugin = &indexof($dt, &list_database_plugins()) >= 0;
@@ -2542,22 +2567,11 @@ if (-d "$user->{'home'}/.usermin/mailbox") {
 sub create_usermin_module_directory
 {
 my ($user, $mod) = @_;
-foreach my $dir ($user->{'home'}, "$user->{'home'}/.usermin", "$user->{'home'}/.usermin/$mod") {
-	next if ($user->{'webowner'} && $dir eq $user->{'home'});
-	next if ($user->{'domainowner'} && $dir eq $user->{'home'});
-	if (!-e $dir) {
-		if ($dir eq $user->{'home'}) {
-			&make_dir($dir, 0700);
-			&set_ownership_permissions(
-				$user->{'uid'}, $user->{'gid'}, 0700, $dir);
-			}
-		else {
-			&write_as_mailbox_user($user,
-				sub { &make_dir($dir, 0700);
-				      &set_ownership_permissions(undef, undef,
-								 0700, $dir) });
-			}
-		}
+# Usermin stores its settings inside an existing home.
+return if (!-d $user->{'home'});
+foreach my $dir ("$user->{'home'}/.usermin", "$user->{'home'}/.usermin/$mod") {
+	next if (-e $dir);
+	&write_as_mailbox_user($user, sub { &make_dir($dir, 0700) });
 	}
 }
 
@@ -2707,8 +2721,10 @@ if ($d && @{$user->{'dbs'}} && (!$old || !@{$old->{'dbs'}})) {
 		return $text{'user_edbpass'};
 		}
 	# Check for username clash
-	return &check_any_database_user_clash($d, $user->{'user'})
-		if (!$user->{'nocheck'});
+	if (!$user->{'nocheck'}) {
+		my $err = &check_any_database_user_clash($d, $user->{'user'});
+		return $err if ($err);
+		}
 	}
 if ($d && $user->{'home'} &&
     (!$old || $old->{'home'} ne $user->{'home'}) &&
@@ -2717,6 +2733,16 @@ if ($d && $user->{'home'} &&
 	return &text('user_ehomehome', $d->{'home'});
 	}
 return undef;
+}
+
+# filter_user_databases(&domain, &dbs)
+# Returns only those databases in a list that belong to the domain
+sub filter_user_databases
+{
+my ($d, $dbs) = @_;
+return ( ) if (!$dbs || !@$dbs);
+my %domdbs = map { $_->{'type'}."_".$_->{'name'}, 1 } &domain_databases($d);
+return grep { $domdbs{$_->{'type'}."_".$_->{'name'}} } @$dbs;
 }
 
 # set_user_quotas(username, home-quota, [&domain], [deleting])
@@ -2921,22 +2947,30 @@ my $home = $user->{'home'};
 if ($home) {
 	# Create his homedir
 	my @st = $d ? stat($d->{'home'}) : ( undef, undef, 0755 );
-	my $btrfs_created = 0;
-	# Create mailbox subvolumes before ownership and skeleton initialization.
-	if (&has_btrfs_quotas() && $d) {
-		my ($err, $created) =
-			&ensure_btrfs_user_home($user, $d);
+	my $managed = $d && !$always && $home =~ /^\Q$d->{'home'}\E\//;
+	if ($managed && !-e $home) {
+		# Create as the domain owner before copying skeleton files.
+		my ($err) = &make_mailbox_home_dir($d, $user, $st[2] & 0777);
 		&error($err) if ($err);
-		$btrfs_created = $created;
 		}
-	if (!-e $home || $always || $btrfs_created) {
-		&lock_file($home);
-		&make_dir($home, $st[2] & 0777) if (!-d $home);
-		&set_ownership_permissions($user->{'uid'}, $user->{'gid'},
-					   $st[2] & 0777, $home);
-		&system_logged("chown -R $user->{'uid'}:$user->{'gid'} ".
-			       quotemeta($home));
-		&unlock_file($home);
+	else {
+		my ($err, $created);
+		if (&has_btrfs_quotas() && $d) {
+			($err, $created) = &ensure_btrfs_user_home($user, $d);
+			&error($err) if ($err);
+			}
+		if ($always || $created || !$managed && !-e $home) {
+			&lock_file($home);
+			&make_dir($home, $st[2] & 0777)
+				if (!-d $home);
+			&set_ownership_permissions(
+				$user->{'uid'}, $user->{'gid'},
+				$st[2] & 0777, $home);
+			&system_logged(
+				"chown -R $user->{'uid'}:$user->{'gid'} ".
+				quotemeta($home));
+			&unlock_file($home);
+			}
 		}
 
 	# Copy files into homedir. Don't die if this fails for quota issues
@@ -2959,7 +2993,7 @@ if ($home) {
 }
 
 # delete_user_home(&user, &domain)
-# Deletes the home directory of a user, if valid
+# Remove the home if eligible. Return an error message if removal fails.
 sub delete_user_home
 {
 my ($user, $d) = @_;
@@ -2968,13 +3002,40 @@ if (-d $user->{'home'} &&
     &safe_delete_dir($d, $user->{'home'})) {
 	# Detach Btrfs qgroups before falling back to ordinary directory removal.
 	my $err = &delete_btrfs_user_home($user, $d);
-	if ($err) {
-		&error($err);
-		}
-	elsif (-d $user->{'home'}) {
-		&system_logged("rm -rf ".quotemeta($user->{'home'}));
+	return $err if ($err);
+	if (-d $user->{'home'} && !&delete_dir_beneath($d, $user->{'home'})) {
+		return &text('user_edeletehome', &html_escape($user->{'home'}));
 		}
 	}
+return undef;
+}
+
+# rename_user_home(&domain, old-home, new-home)
+# Move a mailbox home between directories controlled by its domain owner.
+sub rename_user_home
+{
+my ($d, $old, $new) = @_;
+return 1 if (&is_readonly_mode());
+return &write_as_domain_user($d, sub {
+	return 0 if (!$>);
+	return 1 if (rename($old, $new));
+	return 0 if ($^O ne 'linux' || (!$!{'EACCES'} && !$!{'EPERM'}));
+
+	# Moving a mailbox-owned directory to a different parent can need root.
+	# Linux procfs keeps both paths tied to the open parent directories.
+	my (@parents, @paths);
+	foreach my $path ($old, $new) {
+		my ($dir, $name) = $path =~ m!^(.+)/([^/]+)/?\z!s;
+		return 0 if (!defined($name) || $name eq '.' || $name eq '..');
+		sysopen(my $parent, $dir,
+			Fcntl::O_RDONLY() | Fcntl::O_DIRECTORY()) || return 0;
+		return 0 if (!-o $parent || !-w $parent || !-x $parent);
+		push(@parents, $parent);
+		push(@paths, "/proc/self/fd/".fileno($parent)."/".$name);
+		}
+	local $> = 0;
+	return rename($paths[0], $paths[1]);
+	});
 }
 
 # domain_title(&domain)
@@ -3103,38 +3164,40 @@ return @rv;
 }
 
 # can_edit_domain(&domain)
-# Returns 1 if the current user can edit some domain (ie. change users, aliases
-# databases, and so on)
+# Checks whether the current user can access the supplied domain hashref.
+# Individual editing capabilities are checked separately.
 sub can_edit_domain
 {
+# API visibility comes from saved domain grants and creation ownership.
+return &api_access_can_domain($_[0]) if ($access{'api_id'});
 if ($access{'reseller'}) {
-	# User is a reseller .. is this one of his domains?
+	# Resellers can access their customers and child servers.
 	if ($_[0]->{'parent'}) {
-		# Parent domain permissions apply
+		# A child server inherits its parent's reseller access.
 		return &can_edit_domain(&get_domain($_[0]->{'parent'}));
 		}
 	else {
-		return &indexof($base_remote_user,
-				split(/\s+/, $_[0]->{'reseller'})) >= 0;
+		# Reseller names are exact entries, with no wildcard expansion.
+		return &acl_list_contains($_[0]->{'reseller'}, $base_remote_user);
 		}
 	}
 else {
+	# Ordinary domain lists allow all only when * is the entire field.
 	return 1 if ($access{'domains'} eq "*");
+	# A selected-domain grant requires a domain ID.
 	return 0 if (!$_[0]->{'id'});
-	my $d;
-	foreach $d (split(/\s+/, $access{'domains'})) {
-		return 1 if ($d eq $_[0]->{'id'});
-		}
-	return 0;
+	return &acl_list_contains($access{'domains'}, $_[0]->{'id'});
 	}
 }
 
 # can_delete_domain(&domain)
+# Checks scope, protection, and role. API dispatch checks the command grant.
 sub can_delete_domain
 {
 my ($d) = @_;
 return &can_edit_domain($d) && !$d->{'protected'} &&
-       (&master_admin() || &reseller_admin() && !$access{'nodelete'} ||
+       (&master_admin() || $access{'api_id'} ||
+	&reseller_admin() && !$access{'nodelete'} ||
 	$_[0]->{'parent'} && $access{'edit_delete'});
 }
 
@@ -3289,30 +3352,36 @@ return $config{'show_ugroup'} && &master_admin();
 }
 
 # can_use_feature(feature)
-# Returns 1 if the current user can use some feature at domain creation time,
-# or enable or disable it for existing domains
+# Checks whether the caller may use the named feature when creating a server
+# or changing its features. API calls also check the current target's plan.
 sub can_use_feature
 {
 my ($f) = @_;
-if (&master_admin()) {
-	# Master admin can use anything
+if ($access{'api_id'} && $api_access_domain) {
+	# API callers must also satisfy the target customer's plan. A child uses
+	# its parent's plan; create-domain handles plans for new customers itself.
+	my $d = $api_access_domain->{'parent'} ?
+		&get_domain($api_access_domain->{'parent'}) : $api_access_domain;
+	my $plan = &get_plan($d->{'plan'});
+	# A missing plan cannot authorize any feature.
+	return 0 if (!$plan);
+	# Plans use the same virtual IP permission for IPv4 and IPv6.
+	my $plan_feature = $f eq 'virt6' ? 'virt' : $f;
+	return 0 if ($plan->{'featurelimits'} &&
+		!&api_access_contains($plan->{'featurelimits'}, $plan_feature));
+	}
+# API accounts select addresses through the current command's IP grant.
+# Virtual IPs are not in the ordinary list of account feature permissions.
+if (($f eq 'virt' || $f eq 'virt6') && $api_access_command &&
+    &api_access_can_option($api_access_command->{'name'}.'-ip')) {
 	return 1;
 	}
-elsif (&reseller_admin()) {
-	# Resellers can use features they have been granted, or features
-	# that are forced on
-	return $config{$f} == 3 || $access{"feature_".$f};
-	}
-else {
-	# Domain owners can use granted features (but never change the Unix
-	# account, which will be always on)
-	if ($f eq 'unix') {
-		return 0;
-		}
-	else {
-		return $config{$f} == 3 || $access{"feature_".$f};
-		}
-	}
+# Master administrators can use any feature.
+return 1 if (&master_admin());
+# Domain owners cannot enable or disable the Unix account feature.
+return 0 if (!&reseller_admin() && !$access{'api_id'} && $f eq 'unix');
+# Other callers need a granted feature or one configured as always enabled.
+return $config{$f} == 3 || $access{"feature_".$f};
 }
 
 # Returns 1 if the current user is allowed to select a private or shared
@@ -3539,12 +3608,13 @@ sub can_edit_mail
 return &master_admin() || &reseller_admin() || $access{'edit_mail'};
 }
 
-# Returns 1 if the current user can disable and enable the given domain
+# can_disable_domain(&domain)
+# Checks scope and protection; API dispatch separately checks the action grant.
 sub can_disable_domain
 {
 my ($d) = @_;
 return &can_edit_domain($d) && !$d->{'protected'} &&
-       (&master_admin() || &reseller_admin() ||
+       (&master_admin() || &reseller_admin() || $access{'api_id'} ||
         $d->{'parent'} && !$d->{'alias'} && $access{'edit_disable'});
 }
 
@@ -3615,35 +3685,37 @@ return &master_admin() || $config{'edit_quota'};
 }
 
 # can_use_template(&template)
-# Returns 1 if some template can be used by the current user, or his reseller
+# Checks whether the current user may use the supplied template hashref.
 sub can_use_template
 {
 my ($tmpl) = @_;
+# API accounts use their saved selections instead of owner and reseller lists.
+return $tmpl && &api_access_contains($access{'api_templates'}, $tmpl->{'id'})
+	if ($access{'api_id'});
 if (&master_admin()) {
-	# Root can use all templates
+	# Master administrators can use every template.
 	return 1;
 	}
 if ($tmpl->{'resellers'} ne '*') {
-	# Template has a reseller restriction, check it
-	my %resels = map { $_, 1 } split(/\s+/, $tmpl->{'resellers'});
+	# A reseller list containing only * allows every reseller.
 	if (&reseller_admin()) {
-		# Is current user in the reseller list?
-		return 0 if (!$resels{$base_remote_user});
+		# Resellers must appear under their own login name.
+		return 0 if (!&acl_list_contains($tmpl->{'resellers'}, $base_remote_user));
 		}
 	else {
-		# Is user's reseller in list?
+		# Domain owners must belong to one of the listed resellers.
 		my $dom = &get_domain_by("user", $base_remote_user,
 					    "parent", undef);
 		if (!($dom && $dom->{'reseller'} &&
-		      $resels{$dom->{'reseller'}})) {
+		      &acl_list_contains($tmpl->{'resellers'}, $dom->{'reseller'}))) {
+			# Deny missing domains and unlisted resellers.
 			return 0;
 			}
 		}
 	}
 if ($tmpl->{'owners'} ne '*' && !&reseller_admin()) {
-	# Template has owner restrictions, check them
-	my %owners = map { $_, 1 } split(/\s+/, $tmpl->{'owners'});
-	return 0 if (!$owners{$base_remote_user});
+	# Owner limits also apply, except for reseller logins.
+	return 0 if (!&acl_list_contains($tmpl->{'owners'}, $base_remote_user));
 	}
 return 1;
 }
@@ -3730,7 +3802,10 @@ return if (!$sid);
 my $ip = $ENV{'REMOTE_ADDR'} || "127.0.0.1";
 my $now = time();
 &acl::open_session_db($miniserv);
-$acl::sessiondb{$sid} = "$user $now $ip".($lifetime ? " ".$lifetime : "");
+# Miniserv now only accepts hashed keys
+my $skey = defined(&acl::load_session_hmac_key) ?
+		&acl::hash_session_id($sid) : $sid;
+$acl::sessiondb{$skey} = "$user $now $ip".($lifetime ? " ".$lifetime : "");
 dbmclose(%acl::sessiondb);
 return $sid;
 }
@@ -8016,11 +8091,17 @@ return ( $count, $parent->{'mailboxlimit'} ? $parent->{'mailboxlimit'} : 0,
 # limit should be hidden from the user.
 # Feature can be "doms", "aliasdoms", "realdoms", "topdoms", "mailboxes",
 # "aliases", "quota", "uquota", "dbs", "bw" or a feature
+# user defaults to the API target's owner when set, otherwise the current login.
 sub count_feature
 {
 my ($f) = @_;
 my $user = $_[1] || $base_remote_user;
+# Count resources against the target customer, unless a user was supplied.
+my $api_customer = $access{'api_id'} && $api_access_domain;
+$user = $api_access_domain->{'user'} if ($api_customer && !$_[1]);
 local %access = &get_module_acl($user);
+# Customer limits still apply when that customer has no Webmin login.
+$access{'noconfig'} = 1 if ($api_customer);
 
 # Master admin has no limit
 return (-1, 0) if (&master_admin());
@@ -8654,7 +8735,7 @@ if ($dom->{'hashpass'} && !$dom->{'parent'} && !$dom->{'postgres_pass'}) {
 	$dom->{'postgres_pass'} = &random_password();
 	delete($dom->{'postgres_enc_pass'});
 	}
-elsif ($tmpl->{'postgres_nopass'} == 2 && !$dom->{'parent'} &&
+elsif ($tmpl->{'mysql_nopass'} == 2 && !$dom->{'parent'} &&
        !$dom->{'postgres_pass'}) {
 	# Using random password by default
 	$dom->{'postgres_pass'} = &random_password();
@@ -9234,24 +9315,6 @@ if ($iperr) {
 		}
 	return 0;
 	}
-my $renew = !defined($d->{'letsencrypt_renew'}) ||
-	    $d->{'letsencrypt_renew'} eq '' ||
-	    $d->{'letsencrypt_renew'};
-my $rerr = &validate_letsencrypt_ip_cert_renewal($d, \@dnames, $renew);
-if ($rerr) {
-	# Initial IP certificates inherit automatic renewal from templates,
-	# so reject unsafe renew-before-expiry values before requesting one.
-	$d->{'letsencrypt_last_failure'} = time();
-	$d->{'letsencrypt_last_err'} = $rerr;
-	$d->{'letsencrypt_last_err'} =~ s/\r?\n/\t/g;
-	if ($showerrors) {
-		&$second_print(&text('letsencrypt_failed', $rerr));
-		}
-	else {
-		&$second_print($text{'letsencrypt_doing3failed'});
-		}
-	return 0;
-	}
 if ($valid) {
 	my @wilds = grep { /^\*\./ } @dnames;
 	my $vcheck = @wilds ? ['dns'] :
@@ -9542,7 +9605,8 @@ foreach my $dd (@alldoms) {
 						     @{$u->{'dbs'}} ];
 				&delete_user($u, $dd);
 				if (!$u->{'nocreatehome'} && !$remote{'dir'}) {
-					&delete_user_home($u, $d);
+					my $err = &delete_user_home($u, $d);
+					&$second_print($err) if ($err);
 					}
 				}
 			&$second_print($text{'setup_done'});
@@ -10340,6 +10404,8 @@ push(@rv, { 'id' => 0,
 	    'default' => 1,
 	    'web' => $config{'apache_config'},
 	    'web_ssl' => $config{'apache_ssl_config'},
+	    'web_fcgisockets' => $config{'web_fcgisockets'},
+	    'web_fcgisocketowners' => $config{'web_fcgisocketowners'},
 	    'web_user' => $config{'web_user'},
 	    'web_fcgiwrap' => $config{'fcgiwrap'},
 	    'web_cgimode' => $config{'cgimode'},
@@ -10389,7 +10455,6 @@ push(@rv, { 'id' => 0,
 	    'ssl_cert_type' => $config{'cert_type'},
 	    'ssl_auto_letsencrypt' => $config{'auto_letsencrypt'},
 	    'ssl_letsencrypt_wild' => $config{'letsencrypt_wild'},
-	    'ssl_renew_letsencrypt' => $config{'renew_letsencrypt'},
 	    'ssl_always_ssl' => $config{'always_ssl'},
 	    'ssl_tlsa_records' => $config{'tlsa_records'},
 	    'ssl_combined_cert' => $config{'combined_cert'},
@@ -10720,6 +10785,8 @@ if ($tmpl->{'id'} == 0) {
 		}
 	$config{'apache_config'} = $tmpl->{'web'};
 	$config{'apache_ssl_config'} = $tmpl->{'web_ssl'};
+	$config{'web_fcgisockets'} = $tmpl->{'web_fcgisockets'};
+	$config{'web_fcgisocketowners'} = $tmpl->{'web_fcgisocketowners'};
 	$config{'web_user'} = $tmpl->{'web_user'};
 	delete($config{'fcgiwrap'});
 	$config{'cgimode'} = $tmpl->{'web_cgimode'};
@@ -10748,7 +10815,6 @@ if ($tmpl->{'id'} == 0) {
 	$config{'cert_type'} = $tmpl->{'ssl_cert_type'};
 	$config{'auto_letsencrypt'} = $tmpl->{'ssl_auto_letsencrypt'};
 	$config{'letsencrypt_wild'} = $tmpl->{'ssl_letsencrypt_wild'};
-	$config{'renew_letsencrypt'}= $tmpl->{'ssl_renew_letsencrypt'};
 	$config{'always_ssl'} = $tmpl->{'ssl_always_ssl'};
 	$config{'tlsa_records'} = $tmpl->{'ssl_tlsa_records'};
 	$config{'combined_cert'} = $tmpl->{'ssl_combined_cert'};
@@ -11114,7 +11180,7 @@ if (!$tmpl->{'default'}) {
 		    "ssl_key_size", "ssl_cert_type", "ssl_auto_letsencrypt",
 		    "ssl_letsencrypt_wild", "ssl_always_ssl",
 		    "ssl_tlsa_records", "ssl_combined_cert",
-		    "ssl_renew_letsencrypt", "ssl_allow_subset",
+		    "ssl_allow_subset",
 		    "ssl_connectivity", "ssl_email",
 		    "aliascopy", "bccto", "resources", "dnssec", "avail",
 		    @plugins,
@@ -11695,7 +11761,8 @@ if ($d) {
 				     'name' => $name,
 				     'desc' => $text{'databases_'.$type} });
 			}
-		$user->{'dbs'} = \@dbs;
+		# Skip databases the domain no longer has
+		$user->{'dbs'} = [ &filter_user_databases($d, \@dbs) ];
 		}
 	}
 
@@ -11866,6 +11933,50 @@ if (!$types || @nctypes) {
 		}
 	}
 return @dbs;
+}
+
+# get_phpmyadmin_login_links(&domain, [&databases])
+# Returns phpMyAdmin links by MySQL database name for the current user.
+# Uses the domain's databases when none are supplied.
+sub get_phpmyadmin_login_links
+{
+my ($d, $dbs) = @_;
+# Require a website and permission to manage the domain's databases.
+return () unless ($d->{'mysql'} && $d->{'dir'} && &domain_has_website($d) &&
+		  &can_edit_domain($d) && &can_edit_databases($d));
+# Only offer login when the owner's plaintext credentials are available.
+my $owner = $d->{'parent'} ? &get_domain($d->{'parent'}) : $d;
+return () unless ($owner && &mysql_user($owner) && &mysql_pass($owner));
+
+# Keep the existing remote-host restriction for master admins.
+$dbs ||= [ &domain_databases($d, [ 'mysql' ]) ];
+my $master = &master_admin();
+my @mysql = grep { $_->{'type'} eq 'mysql' && $_->{'link'} &&
+		   !($master && $_->{'host'}) } @$dbs;
+return () unless (@mysql);
+
+# Look for phpMyAdmin on the domain.
+my @pma = grep { $_->{'name'} eq 'phpmyadmin' } &list_domain_scripts($d);
+if (!@pma && $d->{'parent'}) {
+	# Fall back to the parent's install.
+	@pma = grep { $_->{'name'} eq 'phpmyadmin' } &list_domain_scripts($owner);
+	}
+if (!@pma) {
+	# Fall back to a global install.
+	@pma = grep { $_->{'name'} eq 'phpmyadmin' }
+		&list_all_global_def_scripts_cached();
+	}
+return () unless (@pma);
+
+# Build links to the login handler, which checks permissions.
+my %links;
+foreach my $db (@mysql) {
+	my $url = 'login_phpmyadmin.cgi?dom='.&urlize($d->{'id'}).
+		  '&amp;dbname='.&urlize($db->{'name'});
+	$links{$db->{'name'}} = &ui_link($url, $text{'databases_login_pma_link'},
+					undef, 'target="_blank" rel="noopener"');
+	}
+return %links;
 }
 
 # all_databases([&domain])
@@ -12562,7 +12673,7 @@ if ($p eq 'web') {
 	if (&get_domain_suexec($d)) {
 		return 'suexec';
 		}
-	elsif ($d->{'fcgiwrap_port'} && &get_domain_fcgiwrap($d)) {
+	elsif (&get_domain_fcgiwrap($d)) {
 		return 'fcgiwrap';
 		}
 	return undef;
@@ -12593,9 +12704,12 @@ if ($p eq 'web') {
 
 	&obtain_lock_web($d);
 	if ($mode ne 'fcgiwrap') {
+		# Release the site's socket when leaving fcgiwrap.
 		&disable_apache_fcgiwrap($d);
 		}
-	if ($mode ne 'suexec') {
+	if (!$mode) {
+		# Turning CGI off also removes suEXEC. fcgiwrap switches it off
+		# only after its socket is ready.
 		&disable_apache_suexec($d);
 		}
 	my $err = undef;
@@ -12605,6 +12719,8 @@ if ($p eq 'web') {
 	elsif ($mode eq 'fcgiwrap') {
 		$err = &enable_apache_fcgiwrap($d);
 		}
+	# Include the site's systemd socket only while fcgiwrap is configured.
+	&save_domain_fcgi_socket_limit($d);
 	&lock_domain($d);
 	if (!$err) {
 		$d->{'last_cgimode'} = $mode;
@@ -13333,6 +13449,26 @@ if (@whois_expired || @whois_nearly) {
 	push(@rv, $expiry_text);
 	}
 
+# Warn about the frozen Ubuntu PHP PPA
+if ($gconfig{'os_type'} eq 'debian-linux' && &foreign_check("software")) {
+	&foreign_require("software");
+	# Repository support is absent when package updates are disabled
+	my @repos = defined(&software::list_package_repos) ?
+		&software::list_package_repos() : ( );
+	foreach my $repo (@repos) {
+		next if (!$repo->{'enabled'});
+		# Ignore backup files that APT does not use
+		next if ($repo->{'file'} ne $software::sources_list_file &&
+			 $repo->{'file'} !~ /\/[a-zA-Z0-9_.-]+\.(list|sources)$/);
+		next if ($repo->{'url'} !~ m{(?:^|\s)https?://ppa\.launchpad(?:content)?\.net/ondrej/php/ubuntu/?(?:\s|$)});
+		push(@rv, &text('index_warn_php_ppa',
+			"https://www.virtualmin.com/docs/server-components/".
+			"configuring-multiple-php-versions/".
+			"#migrating-from-the-ubuntu-php-ppa"));
+		last;
+		}
+	}
+
 # Check for active but un-used mod_php
 if (&master_admin() && !$config{'mod_php_ok'} && $config{'web'} &&
     &get_apache_mod_php_version()) {
@@ -13841,14 +13977,15 @@ return $config{'quota_commands'} ? 1 : 0;
 }
 
 # has_quotacheck()
-# Returns 1 if the home or mail filesystems support quota checking
+# Returns 1 if the home filesystem supports quota checking
 sub has_quotacheck
 {
 return 0 if (&has_quota_commands());
 # Btrfs repairs qgroup accounting with quota rescans, not quotacheck.
 return 0 if (&has_btrfs_quotas());
 &require_useradmin();
-return 1 if (&quota::can_quotacheck($config{'home_quotas'}));
+return 1 if (!defined(&quota::can_quotacheck) ||
+	     &quota::can_quotacheck($config{'home_quotas'}));
 return 0;
 }
 
@@ -14031,11 +14168,11 @@ my $two;
 read(BACKUP, $two, 2);
 close(BACKUP);
 my $rv = $two eq "\037\213" ? 1 :
-	    $two eq "\037\235" ? 2 :
-	    $two eq chr(0x28).chr(0xB5) ? 6 :
-	    $two eq "P*" ? 6 :
-	    $two eq "PK" ? 4 :
-	    $two eq "BZ" ? 3 : 0;
+	 $two eq "\037\235" ? 2 :
+	 $two eq chr(0x28).chr(0xB5) ? 6 :
+	 $two eq "P*" ? 6 :
+	 $two eq "PK" ? 4 :
+	 $two eq "BZ" ? 3 : 0;
 if (!$rv) {
 	# Fall back to 'file' command for tar
 	my $out = &backquote_command("file ".quotemeta($_[0]));
@@ -15166,8 +15303,12 @@ if (&can_edit_templates()) {
 		}
 	}
 
-# Add module config page
+# Add API account management and module configuration for administrators.
 if (!$access{'noconfig'}) {
+	# API accounts are managed only by the master administrator.
+	push(@rv, { 'url' => "$vm/api_access.cgi",
+		    'title' => $text{'apiaccess_title'},
+		    'cat' => 'setting', 'icon' => 'admins' });
 	push(@rv, { 'url' => "/config.cgi?$module_name",
 		    'title' => $text{'index_virtualminconfig'},
 		    'cat' => 'setting',
@@ -15647,14 +15788,48 @@ foreach my $k (keys %$d) {
 	}
 }
 
-# move_virtual_server(&domain, &parent)
-# Moves some virtual server so that it is now owned by the new parent domain
-sub move_virtual_server
+# virtual_server_move_warnings(&domain, [&new-parent])
+# Check the servers whose Unix owner may change. With no destination yet,
+# include sub-domains that would follow a sub-server promoted to a parent.
+sub virtual_server_move_warnings
 {
 my ($d, $parent) = @_;
+my @doms = ($d);
+if (!$d->{'parent'}) {
+	push(@doms, &get_domain_by("parent", $d->{'id'}));
+	}
+else {
+	push(@doms, &get_domain_by("alias", $d->{'id'}));
+	push(@doms, &get_domain_by("subdom", $d->{'id'})) if (!$parent);
+	}
+
+my @warnings;
+foreach my $f (&list_feature_plugins()) {
+	foreach my $dom (grep { $_->{$f} } @doms) {
+		my $warning = &plugin_call($f, "feature_move_warning", $dom);
+		push(@warnings, $warning) if ($warning);
+		}
+	}
+return @warnings;
+}
+
+# move_virtual_server(&domain, &target)
+# Moves a server to a new owner or changes where an alias points.
+sub move_virtual_server
+{
+my ($d, $target) = @_;
 # Moving a home across ownership trees requires atomically rebuilding its
 # subvolume and parent-qgroup hierarchy, which is not supported yet.
 &error($text{'move_ebtrfs'}) if (&has_btrfs_quotas());
+&error($text{'move_eparent'}) if ($target->{'id'} == $d->{'id'});
+# An alias can point to a sub-server. Its owner is the top-level server.
+my $parent = $target;
+if ($d->{'alias'} && !$target->{'alias'} && $target->{'parent'}) {
+	$parent = &get_domain($target->{'parent'});
+	}
+&error($text{'move_esub'}) if (!$parent || $parent->{'parent'});
+&error($text{'move_esame'}) if ($d->{'parent'} == $parent->{'id'} &&
+	(!$d->{'alias'} || $d->{'alias'} == $target->{'id'}));
 my $oldd = { %$d };
 my $oldparent;
 if ($d->{'parent'}) {
@@ -15666,12 +15841,11 @@ my (@doms, @olddoms, @remove_feats);
 &set_parent_attributes($d, $parent);
 &change_home_directory($d, &server_home_directory($d, $parent));
 if ($d->{'alias'}) {
-	# Set new alias target to new parent
-	$d->{'alias'} = $parent->{'id'};
+	$d->{'alias'} = $target->{'id'};
 
 	# Clear any alias features that the new domain doesn't have
 	foreach my $f (@alias_features) {
-		if ($d->{$f} && !$parent->{$f}) {
+		if ($d->{$f} && !$target->{$f}) {
 			$d->{$f} = 0;
 			push(@remove_feats, $f);
 			}
@@ -15878,8 +16052,8 @@ if (defined(&supports_resource_limits) && &supports_resource_limits()) {
 	}
 
 # If the domain was an alias, re-copy any mail aliases
-if ($d->{'alias'} && $d->{'mail'} && $parent->{'mail'}) {
-	&sync_alias_virtuals($parent);
+if ($d->{'alias'} && $d->{'mail'} && $target->{'mail'}) {
+	&sync_alias_virtuals($target);
 	}
 
 &run_post_actions();
@@ -16363,11 +16537,9 @@ $d->{'email'} = $parent->{'email'};
 }
 
 # rename_virtual_server(&domain, [new-domain], [new-user], [new-home|"auto"],
-# 		        new-prefix)
-# Updates a virtual server and possibly sub-servers with a new domain name,
-# username and home directory. If any of the parameters are undef, they are
-# left un-changed. Prints progress output, and returns undef on success or
-# an error message on failure.
+#                       [new-prefix])
+# Rename a server and update its sub-servers and aliases. Omitted values keep
+# their current settings. Print progress and return undef or an error message.
 sub rename_virtual_server
 {
 my ($d, $dom, $user, $home, $prefix) = @_;
@@ -16402,6 +16574,11 @@ elsif ($user) {
 	&valid_mailbox_name($user) && return $text{'setup_euser2'};
         my ($clash) = grep { $_->{'user'} eq $user } &list_all_users();
         $clash && return $text{'rename_euserclash'};
+	}
+if ($user) {
+	# Renaming onto an existing Webmin login would overwrite it.
+	&require_acl();
+	&acl::get_user($user) && return $text{'rename_euserclash'};
 	}
 if ($prefix eq 'auto') {
 	$prefix = &compute_prefix($dom || $d->{'dom'}, $user || $d->{'user'},
@@ -16572,6 +16749,7 @@ foreach my $ld (@doms) {
 # Update all features in all domains. Include the mail feature always, as this
 # covers FTP users
 local $doing_dom;	# Has to be local for scoping
+my $rv = undef;
 foreach my $f (&unique(@features, 'mail')) {
 	my $mfunc = "modify_$f";
 	for(my $i=0; $i<@doms; $i++) {
@@ -16613,6 +16791,7 @@ foreach my $f (&unique(@features, 'mail')) {
 			if ($@) {
 				&$second_print(&text('setup_failure',
 					$text{'feature_'.$f}, "$@"));
+				$rv = $text{'rename_efeat'};
 				}
 			}
 		}
@@ -16623,12 +16802,20 @@ foreach $f (&list_feature_plugins(1)) {
 	for(my $i=0; $i<@doms; $i++) {
 		my $p = &domain_has_website($doms[$i]);
 		$doing_dom = $doms[$i];
-		if ($doms[$i]->{$f} && $f ne $p) {
-			&try_plugin_call($f, "feature_modify",
+		local $main::error_must_die = 1;
+		eval {
+			if ($doms[$i]->{$f} && $f ne $p) {
+				&try_plugin_call($f, "feature_modify",
+						 $doms[$i], $olddoms[$i]);
+				}
+			&try_plugin_call($f, "feature_always_modify",
 					 $doms[$i], $olddoms[$i]);
+			};
+		if ($@) {
+			&$second_print(&text('setup_failure',
+				&plugin_call($f, "feature_name"), "$@"));
+			$rv = $text{'rename_efeat'};
 			}
-		&try_plugin_call($f, "feature_always_modify",
-				 $doms[$i], $olddoms[$i]);
 		}
 	}
 
@@ -16676,7 +16863,9 @@ if (!$oldd{'parent'}) {
 	}
 
 &refresh_webmin_user($d);
-&run_post_actions();
+# Migration cleanup must read the new name and owner from the domain record.
+my $migrating = keys %main::pending_apache_fcgiwrap;
+&run_post_actions() unless ($migrating);
 
 # Save all new domain details
 &$first_print($text{'save_domain'});
@@ -16685,6 +16874,7 @@ for(my $i=0; $i<@doms; $i++) {
 	&unlock_domain($doms[$i]);
 	}
 &$second_print($text{'setup_done'});
+&run_post_actions() if ($migrating);
 
 # Run the after command
 &set_domain_envs($d, "MODIFY_DOMAIN", undef, \%oldd);
@@ -16696,7 +16886,7 @@ my $merr = &made_changes();
 &clear_links_cache();
 &unlock_domain($d);
 
-return undef;
+return $rv;
 }
 
 # check_virtual_server_config([&lastconfig], [skip_dns_network])
@@ -18771,6 +18961,7 @@ my @rv = (
         [ 'webalizer', 'Webalizer Logfile Analysis' ],
         [ 'mysql', $mytype.' Database Server' ],
         [ 'postgres', 'PostgreSQL Database Server' ],
+        [ 'sqlite', 'SQLite Database Browser' ],
         [ 'spam', 'SpamAssassin Mail Filter' ],
         [ 'filemin', 'File Manager', undef, 'config_avail_file' ],
         [ 'passwd', 'Change Password',
@@ -18806,6 +18997,23 @@ foreach my $p (@plugins) {
 		}
 	}
 return (\@rv, \%foreign_module_for);
+}
+
+# domain_owner_sqlite_acl(&domain, is-extra-admin)
+# Returns a SQLite ACL limited to the domain owner's home directory. The owner
+# works as their matching Unix account; extra admins use that account by name.
+sub domain_owner_sqlite_acl
+{
+my ($d, $isextra) = @_;
+return (
+	'noconfig' => 1,
+	'paths' => '$HOME',
+	'write' => 1,
+	'create' => 1,
+	'sql' => 1,
+	'work_as_root' => 0,
+	'work_as_user' => $isextra ? $d->{'user'} : '',
+	);
 }
 
 # list_domain_owner_modules()
@@ -19130,6 +19338,12 @@ foreach my $t (@template_features) {
 	my $sfunc = "show_template_".$t;
 	next if (!defined(&$sfunc));
 	next if ($t eq 'plugins' && !&has_template_plugins());
+	if ($t eq 'mysql' || $t eq 'postgres') {
+		# MySQL and PostgreSQL settings share the mysql section
+		push(@rv, 'mysql')
+			if ($t eq 'mysql' && &list_template_database_types());
+		next;
+		}
 	my $cfunc = "check_module_".$t;
 	next if (defined(&$cfunc) && !&$cfunc());
 	if ($config{$t} || !$isfeature{$t} ||
@@ -19158,6 +19372,15 @@ foreach my $f (@plugins) {
 		}
 	}
 return @rvdesc;
+}
+
+# list_template_database_types()
+# Returns the database types with template settings to edit. These are the
+# enabled MySQL and PostgreSQL features whose Webmin modules are available.
+sub list_template_database_types
+{
+return grep { my $cfunc = "check_module_".$_;
+	      $config{$_} && &$cfunc() } ( 'mysql', 'postgres' );
 }
 
 # substitute_domain_template(string, &domain, [&extra-hash], [html-escape])
@@ -19531,12 +19754,23 @@ undef(%main::get_domain_cache);
 undef(@main::list_domains_cache);
 undef(%bsize_cache);
 undef(%get_bandwidth_cache);
+undef(@useradmin::list_users_cache);
+undef(@useradmin::list_groups_cache);
+&flush_quota_caches();
+}
+
+# flush_quota_caches()
+# Clear in-memory caches of user filesystem quotas
+sub flush_quota_caches
+{
 undef(%main::soft_home_quota);
 undef(%main::hard_home_quota);
 undef(%main::used_home_quota);
 undef(%main::used_home_fquota);
-undef(@useradmin::list_users_cache);
-undef(@useradmin::list_groups_cache);
+undef(%main::gsoft_home_quota);
+undef(%main::ghard_home_quota);
+undef(%main::gused_home_quota);
+undef(%main::gused_home_fquota);
 }
 
 # list_shared_ips()
@@ -20829,6 +21063,16 @@ my ($oldd, $newdom, $newuser, $newpass, $ip, $virtalready) = @_;
 # Create the new domain object, with changes
 &$first_print($text{'clone_object'});
 my $d = { %$oldd };
+if ($access{'api_id'}) {
+	# Record the API creator's ID for later domain access checks.
+	$d->{'api_owner'} = $access{'api_id'};
+	# Independent customers start with plan limits, not source overrides.
+	&set_limits_from_plan($d, &get_plan($d->{'plan'})) if (!$d->{'parent'});
+	}
+else {
+	# Non-API clones must not inherit the source's API owner grant.
+	delete($d->{'api_owner'});
+	}
 my $parent;
 my $tmpl = &get_template($d->{'template'});
 $d->{'id'} = &domain_id();
@@ -20997,7 +21241,7 @@ if (&indexof("mail", @clonefeatures) >= 0) {
 # Clone handlers signal failure with 0. Legacy handlers may return undef or
 # an empty string on success, so only an explicit zero is a returned failure.
 foreach my $f (@clonefeatures) {
-	if ($d->{$f}) {
+	if ($d->{$f} || $f eq "mail" && &can_domain_have_users($d)) {
 		my $cfunc = "clone_".$f;
 		my ($fok, $rv) = &try_function($f, $cfunc, $d, $oldd);
 		$ok = 0 if (!$fok || defined($rv) && $rv eq '0');
@@ -23028,6 +23272,17 @@ return "Could not update the Virtualmin GPL package from current repository befo
        "upgrading to Pro. Current repository still has a newer version: ".
        $update.
        ". Please resolve the package update issue and try the Pro upgrade again.";
+}
+
+# shell_quote_command_args(argument, ...)
+# Returns arguments quoted for lossless use in a POSIX shell command.
+sub shell_quote_command_args
+{
+return join(" ", map {
+	my $arg = defined($_) ? $_ : '';
+	$arg =~ s/'/'"'"'/g;
+	"'$arg'";
+	} @_);
 }
 
 $done_virtual_server_lib_funcs = 1;

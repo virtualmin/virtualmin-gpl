@@ -1,0 +1,48 @@
+/* A version selector and the app name submit the same form. */
+button.script-install-name {
+	all: unset;
+	color: var(--link-color, LinkText);
+	cursor: pointer;
+}
+button.script-install-name:hover { text-decoration: underline; }
+button.script-install-name:focus-visible { outline: auto; }
+
+.vmin-script-catalog { overflow-wrap: anywhere; }
+.vmin-script-catalog details.inline > summary + span { margin-left: 0; }
+.vmin-script-catalog .ui_card_head {
+	padding-bottom: 2px;
+	gap: 2px 6px;
+}
+.vmin-script-catalog .ui_card_titles { flex: 1; }
+.vmin-script-catalog .ui_card_title,
+.vmin-script-catalog .ui_card_head > .ui_card_actions:has(.ui_action, .ui_badge),
+.vmin-script-catalog form {
+	margin-block: 0;
+}
+.vmin-script-catalog form label {
+	margin-bottom: 0;
+	font-weight: normal;
+}
+.vmin-script-catalog form select.ui_select {
+	height: 1.6em;
+	min-height: 0;
+	padding-block: 0;
+	background-position-y: center !important;
+}
+.vmin-script-catalog .ui_card_title :is(a, button),
+.vmin-script-catalog .ui_card_title:has(> img) {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+}
+.vmin-script-catalog .ui_card_title img {
+	flex: none;
+	align-self: flex-start;
+	object-fit: contain;
+	box-sizing: border-box;
+	padding: 2px;
+	border-radius: 4px;
+	color-scheme: var(--theme-color-scheme, light dark);
+	background-color: light-dark(Canvas,
+		oklch(from var(--ui-surface) min(l, 0.28) c h));
+}

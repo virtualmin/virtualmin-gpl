@@ -146,7 +146,8 @@ if ($simple->{'bounce'}) {
 if ($simple->{'local'} &&
     (!$simple->{'local-all'} ||
      &indexof($simple->{'local'}, @{$simple->{'local-all'}}) == -1)) {
-	my $escuser = $simple->{'local'};
+	# An existing alias can already have an escaped @ in the login.
+	my $escuser = &unescape_user($simple->{'local'});
 	if ($mail_system == 0 && $escuser =~ /\@/) {
 		$escuser = &escape_replace_atsign_if_exists($escuser);
 		}

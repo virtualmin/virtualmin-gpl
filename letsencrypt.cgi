@@ -48,8 +48,6 @@ if ($has_ips) {
 	my $err = &validate_letsencrypt_ip_website($d, \@dnames);
 	&error($err) if ($err);
 	}
-my $rerr = &validate_letsencrypt_ip_cert_renewal($d, \@dnames, $in{'renew'});
-&error($rerr) if ($rerr);
 
 # Work out filtering mode
 if ($in{'hostfilter'} == 0) {
@@ -70,6 +68,8 @@ if ($in{'only'}) {
 	$d->{'letsencrypt_dname'} = $custom_dname;
 	$d->{'letsencrypt_dwild'} = $in{'dwild'};
 	$d->{'letsencrypt_renew'} = $in{'renew'};
+	$d->{'letsencrypt_ctype'} = $in{'ctype'} =~ /^ec/ ? "ecdsa" : "rsa"
+		if (defined($in{'ctype'}));
 	$d->{'letsencrypt_nodnscheck'} = $nodnscheck;
 	$d->{'letsencrypt_subset'} = $subset;
 	$d->{'letsencrypt_email'} = $in{'email'};
@@ -147,7 +147,7 @@ else {
 	$d->{'letsencrypt_connectivity'} = $in{'connectivity'};
 
 	# Filter down hostnames to those that can be resolved
-	if ($in{'dnscheck'}) {
+	if (!$nodnscheck) {
 		&$first_print($text{'letsencrypt_dnscheck'});
 		my @badnames;
 		my $fok = &filter_external_dns(\@dnames, \@badnames);

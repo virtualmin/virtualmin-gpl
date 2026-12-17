@@ -368,9 +368,7 @@ else {
 
 # Copy home directory files
 &$first_print("Copying web pages ..");
-if (defined(&set_php_wrappers_writable)) {
-	&set_php_wrappers_writable(\%dom, 1);
-	}
+&set_php_wrappers_writable(\%dom, 1);
 my $hdir = &public_html_dir(\%dom);
 my $phdir = $hdir;
 my $user_data_files;
@@ -410,9 +408,7 @@ if ($cids) {
 	else {
 		&$second_print(".. no cgi data found");
 		}
-	if (defined(&set_php_wrappers_writable)) {
-		&set_php_wrappers_writable(\%dom, 0);
-		}
+	&set_php_wrappers_writable(\%dom, 0);
 	}
 
 # Re-create DNS records
@@ -1004,9 +1000,7 @@ foreach my $sdom (keys %$subdoms) {
 	push(@rvdoms, \%subd);
 
 	# Extract sub-domain's HTML directory
-	if (defined(&set_php_wrappers_writable)) {
-		&set_php_wrappers_writable(\%subd, 1);
-		}
+	&set_php_wrappers_writable(\%subd, 1);
 	my $hdir = &public_html_dir(\%subd);
 	my $cids = $subdom->{'phosting'}->{'content'}->{'cid'} ||
 		      $subdom->{'content'}->{'cid'};
@@ -1046,9 +1040,7 @@ foreach my $sdom (keys %$subdoms) {
 		&set_home_ownership(\%subd);
 		&$second_print(".. done");
 		}
-	if (defined(&set_php_wrappers_writable)) {
-		&set_php_wrappers_writable(\%subd, 0);
-		}
+	&set_php_wrappers_writable(\%subd, 0);
 
 	# Re-create users for sub-domains
 	&$first_print("Re-creating sub-domain users ..");

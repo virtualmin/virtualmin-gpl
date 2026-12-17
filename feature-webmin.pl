@@ -403,7 +403,7 @@ if ($features{'mysql'} && $mods{'mysql'}) {
 		    'user' => &mysql_user($d),
 		    'pass' => &mysql_pass($d),
 		    'buser' => $d->{'user'},
-		    'bpath' => "/" );
+		    'bpath' => &resolve_links($d->{'home'}) );
 	&save_module_acl_logged(\%acl, $wuser->{'name'}, $mymod)
 		if (!$hasmods{$mymod});
 	}
@@ -427,12 +427,22 @@ if ($features{'postgres'} && $mods{'postgres'}) {
 		    'pass' => &postgres_pass($d, 1),
 		    'sameunix' => 1,
 		    'backup' => 0,
-		    'restore' => 0 );
+		    'restore' => 0,
+		    'buser' => $d->{'user'},
+		    'bpath' => &resolve_links($d->{'home'}) );
 	&save_module_acl_logged(\%acl, $wuser->{'name'}, "postgresql")
 		if (!$hasmods{'postgresql'});
 	}
 else {
 	@mods = grep { $_ ne "postgresql" } @mods;
+	}
+
+# Grant access to SQLite databases in the domain owner's home directory.
+if ($mods{'sqlite'} && !$noextra && $d->{'unix'}) {
+	push(@mods, "sqlite");
+	my %acl = &domain_owner_sqlite_acl($d, $isextra);
+	&save_module_acl_logged(\%acl, $wuser->{'name'}, "sqlite")
+		if (!$hasmods{'sqlite'});
 	}
 
 # Grant access to Apache module if needed
@@ -661,6 +671,7 @@ if ($mods{'cron'} && !$noextra && $d->{'unix'} && !$chroot) {
 	my %acl = ( 'noconfig' => 1,
 		    'mode' => 1,
 		    'users' => $d->{'user'},
+		    'env' => 0,
 		    'allow' => 0 );
 	&save_module_acl_logged(\%acl, $wuser->{'name'}, "cron")
 		if (!$hasmods{'cron'});
@@ -805,14 +816,17 @@ if ($mods{'logviewer'} && !$noextra && $d->{'webmin'}) {
 				if ($elog && !$done{$elog}++);
 			}
 		# Add PHP log
-		my $phplog = &get_domain_php_error_log($d);
-		if ($phplog && !$done{$phplog}++) {
+		my $phplog = &get_domain_php_error_log($sd);
+		if ($phplog && !$done{$phplog}++ &&
+		    &is_under_directory($d->{'home'}, $phplog) &&
+		    $phplog !~ /[\s|]/) {
 			push(@extras, $phplog." ".&text('webmin_plog',
 							$sd->{'dom'}));
 			}
 		}
 	if (@extras) {
 		my %acl = ( 'extras' => join("\t", @extras),
+			    'run_as_user' => $d->{'user'},
 			    'any' => 0,
 			    'noconfig' => 1,
 			    'noedit' => 1,
@@ -1449,11 +1463,10 @@ foreach $u (keys %acl) {
 }
 
 # obtain_lock_webmin()
-# Lock a flag file indicating that Virtualmin is managing Webmin users.
-# Real locking is done in acl-lib.pl.
+# Use one lock for Virtualmin's Webmin account changes, even when domain
+# logins are disabled.
 sub obtain_lock_webmin
 {
-return if (!$config{'webmin'});
 &obtain_lock_anything();
 if ($main::got_lock_webmin == 0) {
 	&lock_file("$module_config_directory/webminlock");
@@ -1465,7 +1478,6 @@ $main::got_lock_webmin++;
 # Release the lock flag file
 sub release_lock_webmin
 {
-return if (!$config{'webmin'});
 if ($main::got_lock_webmin == 1) {
 	&unlock_file("$module_config_directory/webminlock");
 	}

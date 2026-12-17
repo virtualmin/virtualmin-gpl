@@ -3,7 +3,19 @@ use feature 'state';
 use Fcntl ':mode';
 use IO::Handle;
 
-# Functions for accessing files and running commands as a domain owner
+# Permission checks, plus file access and command execution as a domain owner.
+
+# acl_list_contains(list, value, [allow-all])
+# Checks exact, case-sensitive entries in a whitespace-separated string.
+# allow-all defaults to false. When true, * matches any nonempty value, even
+# alongside other entries. Empty or undefined values never match.
+sub acl_list_contains
+{
+my ($list, $value, $all) = @_;
+# Keep template ID 0 valid; only undefined or empty values are missing.
+return 0 if (!defined($value) || $value eq '');
+return scalar(grep { $_ eq $value || $all && $_ eq '*' } split(/\s+/, $list));
+}
 
 # has_domain_user(&domain)
 # Returns 1 if some domain has a Unix user
@@ -208,10 +220,7 @@ my ($d, $fh, $file, $noerror, $notemp, $safe) = @_;
 $fh = (caller(0))[0]."::".$fh;
 my $realfile = $file;
 $realfile =~ s/^[> ]*//;
-while(-l $realfile) {
-	# Open the link target instead
-	$realfile = &resolve_links($realfile);
-	}
+$realfile = &resolve_links($realfile);    # Open the link target instead
 if (-d $realfile) {
 	if ($noerror) { return 0; }
 	else { &error("Cannot write to directory $realfile"); }
@@ -640,6 +649,109 @@ if ($err) {
 	&error($err);
 	}
 return wantarray ? @rv : $rv[0];
+}
+
+# make_mailbox_home_dir(&domain, &user, perms)
+# Create a missing home as the domain owner. Return an error and a created flag.
+sub make_mailbox_home_dir
+{
+my ($d, $user, $perms) = @_;
+my $dir = $user->{'home'};
+return if (!$d || !$d->{'home'} || !$dir || $user->{'nocreatehome'} ||
+	   $dir !~ /^\Q$d->{'home'}\E\// || -e $dir || &is_readonly_mode());
+my $top = &get_top_domain($d);
+my ($parent, $name) = $dir =~ m!^(.+)/([^/]+)/?\z!s;
+my $error = &text('user_emkhome2', &html_escape($dir));
+return ($error, 0) if (!$top->{'unix'} || !$top->{'uid'} ||
+		       !defined($name) || $name eq '.' || $name eq '..');
+my $ok = &in_domain_home($top, $parent, sub {
+	my $subvolume = &has_btrfs_quotas() && !$user->{'webowner'} &&
+			!&btrfs_legacy_domain_home($top);
+	if ($subvolume) {
+		my ($err, $created) =
+			&ensure_btrfs_subvolume($dir, $top, $name);
+		if ($err) {
+			$error = $err;
+			return 0;
+			}
+		return 0 if (!$created);
+		}
+	# Open the new home with the same permissions used to create it.
+	my $fh = &write_as_domain_user($top, sub {
+		if (!$subvolume && !mkdir($name, 0700)) {
+			$error .= " ($!)";
+			return;
+			}
+		sysopen(my $handle, $name, Fcntl::O_RDONLY() |
+			Fcntl::O_NOFOLLOW() | Fcntl::O_DIRECTORY()) || return;
+		return $handle;
+		});
+	return $fh && (stat($fh))[4] == $top->{'uid'} &&
+	       chmod($perms, $fh) && chown($user->{'uid'}, $user->{'gid'}, $fh);
+	});
+return ($ok ? undef : $error, $ok);
+}
+
+# in_domain_home(&domain, dir, &code)
+# Run a file operation beneath the owner's home without following links.
+sub in_domain_home
+{
+my ($d, $dir, $code) = @_;
+return 1 if (&is_readonly_mode());
+my $top = &get_top_domain($d) || return 0;
+my $base = $top->{'home'};
+$base =~ s!/+\z!!;
+return 0 if ($base !~ m!^/!);
+$dir =~ s!(?:/\.?)+\z!!;
+my $fh;
+if ($dir eq $base) {
+	# A custom mailbox home can be directly inside the owner's home.
+	opendir($fh, $base) || return 0;
+	}
+else {
+	return 0 if (!defined(&open_beneath));
+	$fh = &open_beneath($base, $dir, Fcntl::O_DIRECTORY()) || return 0;
+	}
+
+opendir(my $cwd, ".") || return 0;
+my $ok = eval { chdir($fh) && &$code() };
+my $err = $@;
+chdir($cwd) || &error("Cannot return to the original working directory ($!)");
+closedir($cwd);
+die $err if ($err);
+return $ok;
+}
+
+# delete_dir_beneath(&domain, dir)
+# Remove a tree from its verified parent. In list context, include rm's output.
+sub delete_dir_beneath
+{
+my ($d, $dir) = @_;
+$dir =~ s!/+$!!;
+my ($parent, $name) = $dir =~ m!^(.+)/([^/]+)$!;
+return 0 if (!$parent || $name eq '.' || $name eq '..');
+my $err;
+my $report = wantarray;
+my $ok = &in_domain_home($d, $parent, sub {
+	return &system_logged("rm", "-rf", "--", $name) == 0 if (!$report);
+	my $target = &shell_quote_command_args("./$name");
+	$err = &backquote_logged("rm -rf -- $target 2>&1");
+	return !$?;
+	});
+return $report ? ($ok, $err) : $ok;
+}
+
+# set_mailbox_home_owner(&domain, &user)
+# Give the mailbox user ownership from inside the verified home.
+# Report a failed ownership change and let the restore or clone continue.
+sub set_mailbox_home_owner
+{
+my ($d, $u) = @_;
+return 1 if (&in_domain_home($d, $u->{'home'}, sub {
+	&system_logged("chown", "-hRP", "$u->{'uid'}:$u->{'gid'}", ".") == 0
+	}));
+&$second_print(&text('user_ehomeowner', &html_escape($u->{'home'})));
+return 0;
 }
 
 # copy_source_dest_as_domain_user(&domain, source, dest)

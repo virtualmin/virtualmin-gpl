@@ -103,8 +103,12 @@ print &ui_form_columns_table(
 
 print &ui_tabs_end_tab();
 
-# Show table for installing scripts
+# Show the available web app catalog
 print &ui_tabs_start_tab("scriptsmode", "new");
+# Webmin caches stylesheets, so request a fresh copy after a catalog style change.
+my $css = 'scripts/catalog.css';
+print &ui_tag('link', undef, { 'rel' => 'stylesheet',
+	'href' => $css.'?'.(stat("$module_root_directory/$css"))[9] });
 @allscripts = @scripts;
 if (@scripts) {
 	# Show search form
@@ -130,89 +134,122 @@ if (!$virtualmin_pro) {
 	@scripts = grep { !$_->{'migrated'} } @scripts;
 	}
 
-# Build table of available scripts
-@table = ( );
-my @scripts_added;
-my @scripts_sorted =
-	sort { lc($a->{'desc'}) cmp lc($b->{'desc'}) } @scripts;
-my $show_list_of_pro_scripts_to_gpl = &list_scripts_pro_tip(\@scripts_sorted);
+# Both layouts use the same scripts, allowed versions and project details.
+my $cards = ($config{'script_catalog_layout'} // 'cards') ne 'table';
+print &ui_page_assets({ 'nojs' => 1 }) if ($cards);
+my (@cards, @rows, %listed);
+my @scripts_sorted = sort { lc($a->{'desc'}) cmp lc($b->{'desc'}) } @scripts;
+my $show_editions = &list_scripts_pro_tip(\@scripts_sorted);
+my $selected;
+foreach my $script (@scripts_sorted) {
+	my $id = $script->{'name'};
+	my @vers = grep { &can_script_version($script, $_) }
+		   @{$script->{'install_versions'}};
+	next if ((!@vers && !$script->{'pro'}) || $listed{$id}++);
 
-foreach $script (@scripts_sorted) {
-	@vers = grep { &can_script_version($script, $_) }
-		     @{$script->{'install_versions'}};
-	next if (!@vers && !$script->{'pro'});	# No allowed versions!
-	next if (grep (/^$script->{'name'}$/, @scripts_added));
-	if (!$script->{'pro'}) {
-		if (@vers > 1) {
-			my $pfunc = $script->{'preferred_version_func'};
-			my $pver = $vers[0];
-			if (defined(&$pfunc)) {
-				$pver = &$pfunc($d);
-				}
-			$vsel = &ui_select("ver_".$script->{'name'},
-			    $pver,
-			    [ map { [ $_, $script->{'vdesc'}->{$_} ] }
-				  @vers ]);
-			}
-		else {
-			$vsel = ($script->{'vdesc'}->{$vers[0]} ||
-				 $vers[0]).
-				&ui_hidden("ver_".$script->{'name'},
-					   $vers[0]);
+	my $name = &html_escape($script->{'desc'});
+	my $title = $name;
+	my $site = &script_link($script->{'site'}, undef, 1);
+	my $description = $script->{'longdesc'} || '';
+	if ($site && $site =~ m!^https?://!i) {
+		$description .= ($description ? &ui_tag('br') : '').
+			&ui_tag('a', &html_escape($site), { 'href' => $site,
+				'target' => '_blank', 'rel' => 'noopener noreferrer' });
+		}
+	my $categories = join(', ', map { &html_escape($_) }
+		@{$script->{'categories'} || []}) || $text{'scripts_nocat'};
+	my $details = $description ? &ui_details({
+		'class' => 'inline', 'html' => 1,
+		'title' => $categories.'&nbsp;&nbsp;', 'content' => $description,
+		}) : $categories;
+	if ($cards && -f "$module_root_directory/scripts/logos/$id.svg") {
+		$title = &ui_tag('img', undef, { 'src' => "scripts/logos/$id.svg",
+			'alt' => '', 'width' => 24, 'height' => 24,
+			'loading' => 'lazy' }).$title;
+		}
+
+	my ($version, $action, $radio);
+	if ($script->{'pro'}) {
+		# GPL can preview these apps but has no installer for them.
+		$version = &html_escape($script->{'version'});
+		if ($cards) {
+			$version = "$text{'scripts_ver'} $version";
+			$action = &ui_badge('Pro');
 			}
 		}
-	my $title = join(", ", @{$script->{'categories'}}) ||
-		    $text{'scripts_nocat'};
-	my @script_data = (
-	    $script->{'pro'} ? undef :
-	    { 'type' => 'radio', 'name' => 'script',
-	      'value' => $script->{'name'},
-	      'checked' => $in{'search'} && @scripts == 1 },
-	    $script->{'site'} ?
-	    	"<a href='@{[&script_link($script->{'site'}, undef, 1)]}' target=_blank>".
-				"$script->{'desc'}</a>" : $script->{'desc'},
-	    $script->{'pro'} ? $script->{'version'} : 
-	    $vsel." ".
-	    "<input type=image name=fast ".
-	      "value=\"".&quote_escape($script->{'name'})."\" ".
-	      "src=images/ok.gif ".
-	      "onClick='form.fhidden.value=\"$script->{'name'}\"'>",
-	    $script->{'longdesc'}
-	    	? 
-	    	    &ui_details({
-			class => 'inline',
-			html => 1,
-			title => $title."&nbsp;&nbsp;",
-			content => $script->{'longdesc'} })
-		: $title
-	    );
-	push(@script_data, ($script->{'pro'} ? 'Pro' : 'GPL'))
-		if ($show_list_of_pro_scripts_to_gpl);
-	push(@table, \@script_data);
-	push(@scripts_added, $script->{'name'});
+	else {
+		my $ver = $vers[0];
+		my %install;
+		if (@vers > 1) {
+			my $preferred = $script->{'preferred_version_func'};
+			$ver = &$preferred($d) if (defined(&$preferred));
+			$version = &ui_select("ver_$id", $ver, [
+				map { [ $_, $script->{'vdesc'}->{$_} ] } @vers ]);
+			# Native submit buttons use the selected version even without JS.
+			my %submit = ( 'type' => 'submit' );
+			if ($cards) {
+				$submit{'form'} = "install-$id";
+				$version = &ui_tag('form',
+					&ui_hidden('dom', $d->{'id'}).&ui_hidden('script', $id).
+					&ui_tag('label', $text{'scripts_ver'}.' '.$version),
+					{ 'id' => $submit{'form'}, 'action' => 'script_form.cgi',
+					  'method' => 'get' });
+				}
+			else {
+				# Override the selected table row when its app name is clicked.
+				$submit{'name'} = 'fast';
+				$submit{'value'} = $id;
+				}
+			$title = &ui_tag('button', $title,
+				{ %submit, 'class' => 'script-install-name' });
+			%install = %submit;
+			}
+		else {
+			my $url = 'script_form.cgi?dom='.&urlize($d->{'id'}).
+				'&script='.&urlize($id).'&ver='.&urlize($ver);
+			$title = &ui_tag('a', $title, { 'href' => $url });
+			%install = ( 'href' => $url );
+			$version = &html_escape($script->{'vdesc'}->{$ver} || $ver);
+			$version = $cards ? "$text{'scripts_ver'} $version" :
+				$version.&ui_hidden("ver_$id", $ver);
+			}
+		if ($cards) {
+			$action = &ui_action_button($text{'scripts_card_install'}, 'neutral', {
+				%install, 'icon' => 'download', 'size' => 'small',
+				'attrs' => { 'aria-label' => &text('scripts_install_named', $name) },
+				});
+			}
+		else {
+			$radio = { 'type' => 'radio', 'name' => 'script',
+				'value' => $id, 'checked' => !$selected };
+			$selected = 1;
+			}
+		}
+	if ($cards) {
+		push(@cards, &ui_card({ 'title_html' => $title, 'actions' => $action,
+			'body' => &ui_tag('div', $version).$details }));
+		}
+	else {
+		push(@rows, [ $radio, $title, $version, $details,
+			$show_editions ? ($script->{'pro'} ? 'Pro' : 'GPL') : () ]);
+		}
 	}
 
-# Show table of available scripts
-my @cols = ( "", $text{'scripts_name'}, $text{'scripts_ver'},
-	     $text{'scripts_cats_longdesc'});
-push(@cols, $text{'scripts_can'})
-	if ($show_list_of_pro_scripts_to_gpl);
-
-print &ui_form_columns_table(
-	"script_form.cgi",
-	[ [ undef, $text{'scripts_ok'} ] ],
-	0,
-	undef,
-	[ [ "dom", $in{'dom'} ],
-	  [ "fhidden", "" ] ],
-	\@cols,
-	100,
-	\@table,
-	undef,
-	0,
-	undef,
-	!@allscripts ? $text{'scripts_nonew'} : $text{'scripts_nomatch'}
-	);
+my $empty = !@allscripts ? $text{'scripts_nonew'} : $text{'scripts_nomatch'};
+if ($cards) {
+	print @cards ? &ui_grid(\@cards, {
+		'min' => 'max(16em, calc(25% - 6px))', 'gap' => '6px',
+		'class' => 'vmin-script-catalog',
+		}) : &ui_tag('p', $empty);
+	}
+else {
+	print &ui_form_columns_table('script_form.cgi',
+		[ [ undef, $text{'scripts_ok'}, undef, !$selected ] ], 0, undef,
+		[ [ 'dom', $d->{'id'} ] ],
+		[ '', $text{'scripts_name'}, $text{'scripts_ver'},
+		  $text{'scripts_cats_longdesc'}, $show_editions ? ($text{'scripts_can'}) : () ],
+		100, \@rows, undef, 0, undef, $empty);
+	}
 
 print &ui_tabs_end_tab();
 

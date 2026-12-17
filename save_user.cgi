@@ -87,9 +87,9 @@ elsif ($in{'delete'}) {
 		# Delete the user, his virtusers and aliases
 		&delete_user($user, $d);
 
+		my $home_err;
 		if (!$user->{'nocreatehome'} && $user->{'home'}) {
-			# Remove home directory
-			&delete_user_home($user, $d);
+			$home_err = &delete_user_home($user, $d);
 			}
 
 		# Delete in plugins
@@ -111,6 +111,7 @@ elsif ($in{'delete'}) {
 		&release_lock_mail($d);
 		&webmin_log("delete", "user",
 			    &remove_userdom($user->{'user'}, $d), $user);
+		&error($home_err) if ($home_err);
 		}
 	else {
 		# Confirm deletion first
@@ -678,24 +679,35 @@ else {
 		$err = &validate_user($d, $user, \%old);
 		&error($err) if ($err);
 
+		# Check the shell and key before moving the user's files.
+		if (defined($in{'shell'}) && $in{'shell'} ne $user->{'shell'} &&
+		    (!$mailbox || &master_admin())) {
+			&check_available_shell($in{'shell'}, 'mailbox', $user->{'shell'}) ||
+				&error($text{'user_eshell'});
+			$user->{'shell'} = $in{'shell'};
+			}
+		my $existing_key;
+		my $sshkey = $in{'sshkey'};
+		if ($sshkey_mode) {
+			$sshkey =~ s/\r|\n/ /g;
+			$sshkey = &trim($sshkey);
+			$sshkeyerr = &validate_ssh_pubkey($sshkey);
+			&error($sshkeyerr) if ($sshkeyerr);
+			$existing_key = &get_domain_user_ssh_pubkey($d, \%old);
+			}
+
 		if (!$mailbox) {
 			# Rename homedir
 			if ($user->{'home'} ne $home &&
 			    (-d $user->{'home'} || $user->{'nocreatehome'}) &&
 			    !$user->{'fixedhome'} && !$user->{'brokenhome'}) {
 				if (!$user->{'nocreatehome'}) {
-					&rename_file($user->{'home'}, $home);
+					&rename_user_home($d, $user->{'home'},
+							  $home) ||
+					    &error(&text('user_erenamehome',
+						&html_escape($user->{'home'})));
 					}
 				$user->{'home'} = $home;
-				}
-
-			# Update shell
-			if (defined($in{'shell'}) && 
-			    $in{'shell'} ne $user->{'shell'}) {
-				&check_available_shell($in{'shell'}, 'mailbox',
-						       $user->{'shell'}) ||
-					&error($text{'user_eshell'});
-				$user->{'shell'} = $in{'shell'};
 				}
 
 			# Set mail file location
@@ -710,27 +722,12 @@ else {
 				&rename_mail_file($user, \%old);
 				}
 			}
-		elsif (&master_admin()) {
-			# Update shell if called in master admin mode, and
-			# only if available 
-			if (defined($in{'shell'}) && 
-			    $in{'shell'} ne $user->{'shell'}) {
-				&check_available_shell($in{'shell'}, 'mailbox',
-						       $user->{'shell'}) ||
-					&error($text{'user_eshell'});
-				$user->{'shell'} = $in{'shell'};
-				}
-			}
+
+		# Save the Unix login before writing its SSH key.
+		&modify_user($user, \%old, $d);
 
 		# Update SSH public key
 		if ($sshkey_mode) {
-			my $sshkey = $in{'sshkey'};
-			$sshkey =~ s/\r|\n/ /g;
-			$sshkey = &trim($sshkey);
-			$sshkeyerr = &validate_ssh_pubkey($sshkey);
-			&error($sshkeyerr) if ($sshkeyerr);
-			my $existing_key = &get_domain_user_ssh_pubkey(
-						$d, \%old);
 			if ($existing_key) {
 				&update_domain_user_ssh_pubkey(
 					$d, $user, \%old, $sshkey)
@@ -745,9 +742,6 @@ else {
 		else {
 			&delete_domain_user_ssh_pubkey($d, \%old);
 			}
-
-		# Update the user and any virtusers and aliases
-		&modify_user($user, \%old, $d);
 
 		# Send an email upon changes
 		if ($newmailto) {

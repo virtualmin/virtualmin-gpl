@@ -206,10 +206,50 @@ foreach my $d (&list_domains()) {
 		}
 	}
 
-# Force a restart of Apache, to apply writelogs.pl changes
+# One Apache reload applies the writelogs, curve list, fcgiwrap and socket
+# rule changes.
 if ($config{'web'}) {
 	&require_apache();
-	&restart_apache();
+
+	# Drop the old Virtualmin-Config curve list, so OpenSSL's defaults apply
+	my $conf = &apache::get_config();
+	my ($curves) = grep { $_->{'value'} eq
+			      "Curves X25519:prime256v1:secp384r1" }
+		&apache::find_directive_struct("SSLOpenSSLConfCmd", $conf);
+	if ($curves) {
+		&lock_file($curves->{'file'});
+		# Forget attached comments, so they stay in the file
+		delete($curves->{'comments'});
+		&apache::save_directive_struct($curves, undef, $conf, $conf);
+		&flush_file_lines($curves->{'file'});
+		&unlock_file($curves->{'file'});
+		}
+
+	# Aliases that share a virtual host get the rule from their target.
+	foreach my $d (grep { $_->{'web'} && !$_->{'alias_mode'} }
+			    &list_domains()) {
+		&obtain_lock_web($d);
+		# Migrate sites that still record the old fcgiwrap socket.
+		if ($d->{'fcgiwrap_port'} eq
+		    "/var/fcgiwrap/$d->{'id'}.sock/socket") {
+			my $err = &enable_apache_fcgiwrap(
+					$d, $d->{'fcgiwrap_port'});
+			if ($err) {
+				# Other sites can still migrate.
+				&error_stderr("fcgiwrap migration for ".
+					      "$d->{'dom'} : $err");
+				}
+			}
+		# Apply the socket rule even if this site's migration failed.
+		&save_domain_fcgi_socket_limit($d);
+		&release_lock_web($d);
+		}
+	# Reload once for all sites. A failed reload leaves old workers in use.
+	&register_post_action(\&restart_apache);
+	if (!&run_post_actions(\&restart_apache) &&
+	    %main::pending_apache_fcgiwrap) {
+		&error_stderr("Apache reload failed during fcgiwrap migration");
+		}
 	}
 
 # Make sure autoreply.pl exists

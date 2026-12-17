@@ -81,12 +81,6 @@ if ($parentdomain) {
 	# Get the new parent
 	$parent = &get_domain_by("dom", $parentdomain);
 	$parent || usage("Virtual server $parentdomain does not exist.");
-	if ($d->{'parent'}) {
-		$parent->{'id'} == $d->{'parent'} && &usage($text{'move_esame'});
-		}
-	else {
-		$parent->{'id'} == $d->{'id'} && &error($text{'move_eparent'});
-		}
 
 	# Check if parent has MySQL feature enabled too
 	&usage($text{'setup_edepmysql'})
@@ -120,6 +114,10 @@ else {
 # Check if this is a sub-domain
 if ($d->{'subdom'}) {
 	&usage("Sub-domains cannot be moved independently - use unsub-domain.pl first");
+	}
+
+foreach my $warning (&virtual_server_move_warnings($d, $parent)) {
+	&$first_print("Warning: $warning");
 	}
 
 # Call the move function

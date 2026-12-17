@@ -55,10 +55,10 @@ if ($pma_url =~ /^http:\/\//) {
 		}
 	}
 
-# Domain MySQL credentials always come from the parent domain unless already
+# Use the owner's MySQL login, including a synced admin password.
 $d = &get_domain($d->{'parent'}) if ($d->{'parent'});
-my $dbuser = $d->{'mysql_user'} || &error($text{'databases_login_pma_euser'});
-my $dbpass = $d->{'mysql_pass'} || &error($text{'databases_login_pma_epass'});
+my $dbuser = &mysql_user($d) || &error($text{'databases_login_pma_euser'});
+my $dbpass = &mysql_pass($d) || &error($text{'databases_login_pma_epass'});
 
 # Optional database to open after login
 my $dbname = $in{'dbname'} || '';
@@ -301,6 +301,19 @@ if ($curl_headers) {
 }
 
 $res = curl_exec($ch);
+if ($res === false && curl_errno($ch) === CURLE_COULDNT_RESOLVE_HOST) {
+	/* If only the browser can resolve the name, retry on this server's
+	   address while keeping the site's HTTPS name and port. */
+	$addr = $_SERVER['SERVER_ADDR'] ?? '';
+	$host = parse_url($login_idx, PHP_URL_HOST);
+	if ($host && filter_var($addr, FILTER_VALIDATE_IP)) {
+		/* Override DNS for this host and port only. */
+		$port = parse_url($login_idx, PHP_URL_PORT) ?? 443;
+		$ip = strpos($addr, ':') === false ? $addr : '['.$addr.']';
+		curl_setopt($ch, CURLOPT_RESOLVE, ["{$host}:{$port}:{$ip}"]);
+		$res = curl_exec($ch);
+	}
+}
 if ($res === false) {
 	fail(502, 'GET failed: '.curl_error($ch));
 }
