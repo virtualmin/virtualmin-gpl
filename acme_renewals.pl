@@ -2,12 +2,13 @@
 do 'virtual-server-lib.pl' unless (defined(&list_acme_renewals));
 
 # acme_renewal_info()
-# Only master administrators can view renewals across all virtual servers.
+# Only master administrators can see request history because it covers all domains.
 sub acme_renewal_info
 {
-return undef unless (&master_admin());
+return undef unless (&can_edit_ssl());
 return {
 	'source' => 'virtualmin',
+	'requests' => &master_admin(),
 	'desc' => $text{'cert_acmeschedule'},
 	};
 }

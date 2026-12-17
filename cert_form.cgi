@@ -10,7 +10,7 @@ $tmpl = &get_template($d->{'template'});
 &can_edit_domain($d) && &can_edit_ssl() || &error($text{'edit_ecannot'});
 &foreign_require("webmin");
 &ui_print_header(&domain_in($d), $text{'cert_title'}, "", undef, 0, 0, 0,
-		 &master_admin() ? &acme::acme_header_link() : "");
+		 &acme::acme_header_link());
 @already = &get_all_domain_service_ssl_certs($d);
 
 # If this domain shares a cert file with another, link to it's page

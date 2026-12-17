@@ -69,13 +69,15 @@ is(main::letsencrypt_renewal_before_seconds(1, 1 + 90 * $day), 21 * $day,
 	'zero-padded global renewal window uses the default');
 
 subtest 'the schedule includes only certificate owners with renewal enabled' => sub {
-	my $admin = 1;
-	local *main::master_admin = sub { $admin };
+	local $main::module_root_directory = "$FindBin::Bin/..";
+	do "$main::module_root_directory/virtual-server-lib-funcs.pl" or die "$@ $!";
+	local %main::access = (domains => '*');
 	local *main::urlize = sub { $_[0] };
 	local *main::unique = sub { my %seen; return grep { !$seen{$_}++ } @_; };
 	do "$FindBin::Bin/../acme_renewals.pl" or die "$@ $!";
 	my $info = main::acme_renewal_info();
 	is($info->{'source'}, 'virtualmin', 'identifies Virtualmin requests');
+	ok($info->{'requests'}, 'master sees all Virtualmin attempts');
 	ok(!exists($info->{'days_key'}), 'renewal schedules are read-only');
 	local $main::config{'acme_renewal_max_days'} = 7;
 	local *main::domain_has_ssl_cert = sub { 1 };
@@ -110,9 +112,16 @@ subtest 'the schedule includes only certificate owners with renewal enabled' => 
 	ok(!$owner->{'email_master'}, 'admin copy needs a configured recipient');
 	is($jobs[0]->{'window'}, 7 * $day, 'same renewal window as automatic renewal');
 	ok($jobs[1]->{'disabled'}, 'disabled domains marked separately');
-	$admin = 0;
-	ok(!main::acme_renewal_info(), 'non-master cannot access renewal details');
-	is_deeply([main::list_acme_renewals()], [], 'non-master cannot list all certificates');
+	$main::gconfig{'webmin_email_to'} = 'admin@example.org';
+	%main::access = (noconfig => 1, domains => '1 2', edit_ssl => 1);
+	my $limited = main::acme_renewal_info();
+	ok($limited && !$limited->{'requests'}, 'SSL editors see schedules without request history');
+	my @visible = main::list_acme_renewals();
+	is_deeply([map { $_->{'id'} } @visible], [1], 'only assigned certificate owners appear');
+	ok(!$visible[0]->{'email_master'}, 'master notification details stay private');
+	$main::access{'edit_ssl'} = 0;
+	ok(!main::acme_renewal_info(), 'SSL permission required for the schedule');
+	is_deeply([main::list_acme_renewals()], [], 'no certificate data without SSL permission');
 };
 
 subtest 'new domains use the shared wait and report both validation attempts' => sub {

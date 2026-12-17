@@ -51,6 +51,8 @@ my ($dns) = grep { $_->[0] eq 'dns' } @modules;
 ok($dns, 'feature aliases remain listed when their backing module is available');
 is(scalar(@$dns), 2,
 	'module aliases do not add implementation details to registry entries');
+ok(scalar(grep { $_->[0] eq 'acme' } @modules),
+	'ACME is available to domain-owner access policies');
 my ($sqlite) = grep { $_->[0] eq 'sqlite' } @modules;
 ok($sqlite, 'SQLite is available to domain-owner access policies');
 is($sqlite->[1], 'SQLite Database Browser',
@@ -127,6 +129,7 @@ my %serialized = &main::webmin_avail_map($serialized);
 is($serialized{'passwd'}.' '.$serialized{'proc'}.' '.$serialized{'updown'},
 	'2 2 2',
 	'enumerated access levels survive serialization with the real registry');
+is($serialized{'acme'}, 0, 'an existing policy without ACME keeps access off');
 is($serialized{'plugin'}, 0,
 	'disabled plugin access remains disabled during serialization');
 }

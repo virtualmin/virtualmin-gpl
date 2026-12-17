@@ -3423,13 +3423,15 @@ return $info && ($info->{'issuer_cn'} =~ /$re/i ||
 }
 
 # list_acme_renewals()
+# Include only domains the current user can manage.
 # Report each shared certificate once, under the domain that owns it.
 # The renewal window excludes the random offset and any delays between retries.
 sub list_acme_renewals
 {
-return () if (!&master_admin());
+return () unless (&can_edit_ssl());
 my @rv;
 foreach my $d (&list_domains()) {
+	next unless (&can_edit_domain($d));
 	next if (!$d->{'letsencrypt_renew'} || $d->{'ssl_same'} ||
 		 !&domain_has_ssl_cert($d));
 	my $info = &cert_info($d);
@@ -3455,7 +3457,8 @@ foreach my $d (&list_domains()) {
 		    'names' => $info ? [ &list_domain_certificate($info) ] : [],
 		    'algo' => $key->{'algo'}, 'size' => $key->{'size'},
 		    'renewal_email' => $policy,
-		    'email_master' => $policy ne 'never' && $d->{'letsencrypt_email_master'} &&
+		    'email_master' => &master_admin() && $policy ne 'never' &&
+				      $d->{'letsencrypt_email_master'} &&
 				      $gconfig{'webmin_email_to'} ? 1 : 0,
 		    'issuer' => $info && ($info->{'issuer_o'} || $info->{'issuer_cn'}),
 		    'disabled' => $d->{'disabled'}, 'managed' => $managed,

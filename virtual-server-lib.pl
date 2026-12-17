@@ -163,7 +163,7 @@ $default_content_dir = "$module_root_directory/default";
 		      'migrate');
 
 @reseller_modules = ("webminlog", "mailboxes", "bind8", "logviewer", "filemin",
-		     "xterm", "phpini");
+		     "xterm", "phpini", "acme");
 
 $reseller_group_name = "resellers";
 
