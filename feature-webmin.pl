@@ -312,6 +312,16 @@ else {
 	}
 }
 
+# save_acme_acl(user)
+# Owners, extra administrators and resellers can only view renewal schedules.
+sub save_acme_acl
+{
+my ($user) = @_;
+my %acl = ( 'noconfig' => 1, 'view' => 1, 'requests' => 0,
+	    'logs' => 0, 'edit' => 0 );
+&save_module_acl_logged(\%acl, $user, "acme");
+}
+
 # set_user_modules(&domain, &webminuser, [&acls-for-this-module], [no-features],
 #		   [no-extra], [is-extra-admin], [&only-domain-ids])
 # Update the Webmin modules granted to a domain owner or extra admin and the ACLs
@@ -571,6 +581,12 @@ if ($acls) {
 	}
 &save_module_acl_logged(\%acl, $wuser->{'name'});
 %uaccess = %acl;
+
+# Use the effective SSL permission after applying extra administrator limits.
+if ($mods{'acme'} && $acl{'edit_ssl'}) {
+	push(@mods, "acme");
+	&save_acme_acl($wuser->{'name'}) if (!$hasmods{'acme'});
+	}
 
 # Set global ACL options
 my %acl = ( 'feedback' => 0,

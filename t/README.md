@@ -107,7 +107,7 @@ configuration and original running state.
 | `dns-cloud-migration-vm.t` | Explicit DNS migration destinations override templates and alias targets, preserve records, and restore the original provider after a setup failure. Requires a disposable Virtualmin Pro host. |
 | `apache-clone-locks.t` | Checks Apache lock handling during cloning, including nested SSL updates, missing virtual hosts and setup of the clone's fcgiwrap worker. |
 | `ssl-hostnames.t` | SSL hostname selection uses known DNS records without resolver lookups, preserves fallback for other names, and excludes unconditional redirects. Runs without networking. |
-| `letsencrypt-renewal.t` | Tests lifetime-based ACME renewal windows and the hidden global maximum, including invalid and unset values. |
+| `letsencrypt-renewal.t` | Tests how certificate lifetime and the global limit affect renewal timing. Checks certificate ownership, email preferences, the DNS delay for new websites and the request source Virtualmin sends to Webmin. |
 | `whois-collection.t` | Tests exact, wildcard, exception, private and IDN suffix rules. Confirms that WHOIS requests run without domain locks and preserve concurrent changes. |
 | `apache-clone-vm.t` | Checks cloned Apache directives, locks, document roots and PHP-FPM requests. With fcgiwrap, also checks website-only restores, retry after a rejected reload and CGI ownership on both sites. Opt in on a disposable Virtualmin Apache VM. |
 | `fcgi-socket-limit.t` | Checks which template, PHP-FPM and fcgiwrap sockets the HTTP and HTTPS rules allow, including FPM pool name expansion and reloads after template changes. Uses in-memory virtual hosts. |

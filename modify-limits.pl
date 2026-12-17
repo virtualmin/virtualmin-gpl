@@ -201,6 +201,10 @@ Webmin Actions Log
 
 System Logs
 
+=item C<acme>
+
+ACME Certificates
+
 =item C<phpini>
 
 PHP Configuration
