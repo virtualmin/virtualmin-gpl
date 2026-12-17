@@ -164,7 +164,7 @@ foreach my $spec (
 	[ 'feature-web.pl', qw(clone_web obtain_lock_web release_lock_web) ],
 	[ 'feature-ssl.pl', 'clone_ssl' ],
 	[ 'feature-postgres.pl', 'clone_postgres' ],
-	[ 'feature-mysql.pl', 'clone_mysql' ]) {
+	[ 'feature-mysql.pl', qw(clone_mysql restore_mysql_dump) ]) {
 	my ($file, @names) = @$spec;
 	push(@names, qw(run_post_actions made_changes))
 		if $file eq 'virtual-server-lib-funcs.pl' && ($virtual_server::feature || '') eq 'post';
