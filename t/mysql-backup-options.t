@@ -94,6 +94,16 @@ return version->parse('v'.$_[0]) <=> version->parse('v'.$_[1]);
 	my ($cs, $err) = &get_mysql_backup_charset($dom, 'appdb', [ ]);
 	is_deeply([ $cs, $err ], [ 'binary', undef ], 'an empty table list includes both charsets');
 
+	# Check the arguments passed to the domain's Webmin MySQL module.
+	my @import;
+	local *main::require_dom_mysql = sub { return 'mysql-remote'; };
+	local *main::foreign_call = sub { @import = @_; return (0, ''); };
+	&restore_mysql_dump($dom, 'appdb', 'dump.sql', $cs, 'owner', 'fixture');
+	is_deeply(\@import, [ 'mysql-remote', 'execute_sql_file', 'appdb', 'dump.sql',
+		'owner', 'fixture', undef, 'utf8mb4' ], 'binary import passes the owner login and charset');
+	&restore_mysql_dump($dom, 'appdb', 'dump.sql', undef);
+	ok(!defined($import[7]), 'older backups use the configured charset');
+
 	# Use utf8 when the server lacks utf8mb4 support.
 	$supports_mb4 = 0;
 	$rows = [ [ 't', 'latin1', 'varchar' ], [ 't', 'utf8', 'varchar' ] ];

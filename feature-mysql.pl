@@ -1502,12 +1502,9 @@ return @{$supported->{'data'}} ? 'utf8mb4' : 'utf8';
 # Binary dumps still need Unicode for table definitions and JSON.
 sub restore_mysql_dump
 {
-my ($d, $db, $file, $charset, @login) = @_;
-my $pkg = &require_dom_mysql($d);
-$pkg =~ s/[^A-Za-z0-9]/_/g;
-local ${$pkg."::sql_charset"} = &get_mysql_unicode_charset($d, $db)
-	if (($charset || '') eq 'binary');
-return &execute_dom_sql_file($d, $db, $file, @login);
+my ($d, $db, $file, $charset, $user, $pass) = @_;
+my $cs = ($charset || '') eq 'binary' ? &get_mysql_unicode_charset($d, $db) : undef;
+return &execute_dom_sql_file($d, $db, $file, $user, $pass, undef, $cs);
 }
 
 # backup_mysql(&domain, file, &options, home-format, differential, [&as-domain],
