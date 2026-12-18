@@ -7,6 +7,7 @@ require "$root_directory/config-lib.pl";
 &licence_status();
 $m = $in{'module'};
 &error_setup($text{'config_err'});
+&can_edit_templates() || &error($text{'newplugin_ecannot'});
 
 &make_dir("$config_directory/$m", 0700);
 &lock_file("$config_directory/$m/config");
