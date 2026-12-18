@@ -75,12 +75,11 @@ return version->parse('v'.$_[0]) <=> version->parse('v'.$_[1]);
 	is_deeply([ &get_mysql_backup_charset($dom, 'appdb') ],
 		[ 'utf8mb4', undef ], 'empty databases select utf8mb4');
 
-	# Reject legacy mixtures whose Unicode conversion loses bytes.
-	foreach my $charsets ([qw(cp932 utf8mb4)], [qw(armscii8 latin1)]) {
+	# Preserve bytes that would be lost in a Unicode conversion.
+	foreach my $charsets ([qw(cp932 utf8mb4)], [qw(armscii8 latin1)], [qw(greek latin1 utf8)]) {
 		$rows = [ map { [ $_, $_, 'varchar' ] } @$charsets ];
 		my ($cs, $err) = &get_mysql_backup_charset($dom, 'appdb');
-		ok(!defined($cs) && $err, "@{$charsets} are rejected");
-		like($err, qr/\Q$charsets->[0]\E/, 'error identifies the affected charsets');
+		is_deeply([ $cs, $err ], [ 'binary', undef ], "@{$charsets} use a binary dump");
 		}
 	# Honor table exclusions and bind database names as SQL values.
 	$rows = [ [ 'keep', 'cp932', 'varchar' ], [ 'omit', 'utf8mb4', 'varchar' ] ];
@@ -93,7 +92,17 @@ return version->parse('v'.$_[0]) <=> version->parse('v'.$_[1]);
 	like($queries[0]->[2], qr/TABLE_TYPE <> 'VIEW'/, 'view columns do not affect dumped rows');
 	# An empty table list selects all tables in the existing dump API.
 	my ($cs, $err) = &get_mysql_backup_charset($dom, 'appdb', [ ]);
-	ok(!defined($cs) && $err, 'an empty table list means all tables, as in the dump API');
+	is_deeply([ $cs, $err ], [ 'binary', undef ], 'an empty table list includes both charsets');
+
+	# Check the arguments passed to the domain's Webmin MySQL module.
+	my @import;
+	local *main::require_dom_mysql = sub { return 'mysql-remote'; };
+	local *main::foreign_call = sub { @import = @_; return (0, ''); };
+	&restore_mysql_dump($dom, 'appdb', 'dump.sql', $cs, 'owner', 'fixture');
+	is_deeply(\@import, [ 'mysql-remote', 'execute_sql_file', 'appdb', 'dump.sql',
+		'owner', 'fixture', undef, 'utf8mb4' ], 'binary import passes the owner login and charset');
+	&restore_mysql_dump($dom, 'appdb', 'dump.sql', undef);
+	ok(!defined($import[7]), 'older backups use the configured charset');
 
 	# Use utf8 when the server lacks utf8mb4 support.
 	$supports_mb4 = 0;
@@ -318,17 +327,22 @@ return version->parse('v'.$_[0]) <=> version->parse('v'.$_[1]);
 	ok(!grep(/^binlog_/, keys %written_info),
 		'backup records no replay identity when coordinates are omitted');
 
-	# A rejected charset mixture must not invoke the dump program.
+	# The binary dump must keep the log coordinates and database defaults.
+	$dumpcmd = 'mysql-new';
 	$column_rows = [ [ 'legacy', 'cp932', 'varchar' ],
-			 [ 'posts', 'utf8mb4', 'varchar' ] ];
+			 [ 'posts', undef, 'json' ] ];
 	@foreign_calls = ( );
 	$ok = &backup_mysql(
 		{ 'template' => 1, 'db_mysql' => 'appdb', 'user' => 'example' },
 		'/tmp/mysql-backup-options-test', { },
 		0, 0, undef, { 'dir' => { 'compression' => 0 }, 'skip' => 0 });
-	ok(!$ok, 'unsafe charset mixture fails the backup');
-	ok(!grep($_->[1] eq 'backup_database', @foreign_calls),
-		'unsafe charset mixture never reaches the dump API');
+	ok($ok, 'legacy text and JSON can be backed up together');
+	($backup_call) = grep { $_->[1] eq 'backup_database' } @foreign_calls;
+	is($backup_call->[7], 'binary', 'dump uses a binary connection');
+	is_deeply([ sort split(/\s+/, $backup_call->[-1]) ],
+		[ qw(--hex-blob --skip-set-charset --source-data=2) ], 'keeps all dump options');
+	is($written_info{'charset_appdb'}, 'latin1', 'database default is unchanged');
+	is($written_info{'dump_charset_appdb'}, 'binary', 'restore can identify a binary dump');
 	}
 
 {

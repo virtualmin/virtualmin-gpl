@@ -4071,12 +4071,14 @@ my @mixed = (
 	[ 'ascii_bytes', 'ascii', undef, pack('C*', 0..127) ],
 	[ 'unicode16', 'utf16', undef, Encode::encode('UTF-16BE', $unicode) ],
 	);
-foreach my $mode ('mixed', 'cp932', 'armscii8') {
+foreach my $mode ('mixed', 'cp932', 'armscii8', 'binary') {
 	# Unicode conversion merges some cp932 and armscii8 byte sequences.
 	# Native dumps must preserve both; the mixed case uses Unicode.
 	my @cases = $mode eq 'mixed' ? @mixed :
-		([ 'native', $mode, undef,
+		([ 'native', $mode eq 'binary' ? 'armscii8' : $mode, undef,
 		   pack('H*', $mode eq 'cp932' ? 'ED40FA5C5C27' : '29A429A4') ]);
+	push(@cases, [ 'incompatible', 'utf8mb4', undef, pack('H*', 'CE95F09F9880') ])
+		if $mode eq 'binary';
 	# Reproduce the mismatch between database defaults and column charsets.
 	my $setup = "ALTER DATABASE `$db` CHARACTER SET latin1 COLLATE latin1_general_ci; ";
 	my $snapshot = 'SELECT DEFAULT_CHARACTER_SET_NAME, DEFAULT_COLLATION_NAME '.
@@ -4117,7 +4119,7 @@ foreach my $mode ('mixed', 'cp932', 'armscii8') {
 		{ 'command' => 'tar -xzOf '.&quote_path($archive).' '.
 			&quote_path('./'.$source.'_mysql_'.$db),
 		  'label' => "Check $mode dump encoding",
-		  'grep' => 'SET NAMES '.$charset,
+		  'grep' => $mode eq 'binary' ? '0x29A429A4' : 'SET NAMES '.$charset,
 		},
 		# Restore must recreate both the data and the original Latin-1 defaults.
 		{ 'command' => 'restore-domain.pl',
@@ -4137,12 +4139,11 @@ foreach my $mode ('mixed', 'cp932', 'armscii8') {
 			' && cmp '.&quote_path("$dir/before").' '.&quote_path("$dir/after"),
 		  'label' => "Verify $mode clone preserves bytes, definitions and defaults",
 		},
-		# Leave the destination name free for the next case.
-		{ 'command' => 'delete-domain.pl', 'args' => [ [ 'domain', $clone ] ] },
 		);
-	# Keep the final native table to test an unsupported mixture.
-	if ($mode ne 'armscii8') {
+	# Keep the final tables for the exclusion test.
+	if ($mode ne 'binary') {
 		push(@$mysqlcharset_tests,
+			{ 'command' => 'delete-domain.pl', 'args' => [ [ 'domain', $clone ] ] },
 			{ 'command' => &$sql_command(0,
 				($mode ne 'mixed' ? 'DROP VIEW charset_view; ' : '').
 				join(' ', map { 'DROP TABLE '.$_->[0].';' } @cases)),
@@ -4151,25 +4152,6 @@ foreach my $mode ('mixed', 'cp932', 'armscii8') {
 		}
 	}
 push(@$mysqlcharset_tests,
-	# Unsupported mixtures must fail through the CLI before importing a clone.
-	{ 'command' => &$sql_command(0, 'CREATE TABLE incompatible (s VARCHAR(10)) CHARACTER SET utf8mb4'),
-	  'label' => 'Add an incompatible charset',
-	},
-	{ 'command' => 'backup-domain.pl',
-	  'args' => [ [ 'domain', $source ], [ 'feature', 'mysql' ],
-		      [ 'compression', 'gzip' ], [ 'dest', "$dir/rejected.tar.gz" ] ],
-	  'fail' => 1, 'grep' => 'Cannot safely dump mixed column charsets: armscii8, utf8mb4',
-	},
-	# A rejected clone must exit with an error and import no tables.
-	{ 'command' => 'clone-domain.pl',
-	  'args' => [ [ 'domain', $source ], [ 'newdomain', $clone ],
-		      [ 'newuser', $users[1] ] ],
-	  'fail' => 1, 'grep' => 'Cannot safely dump mixed column charsets: armscii8, utf8mb4',
-	},
-	{ 'command' => &$sql_command(1, 'SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE()'),
-	  'label' => 'Verify the rejected clone imported no tables',
-	  'grep' => '^0$',
-	},
 	# Excluding the incompatible table must allow a native-charset backup.
 	{ 'command' => 'modify-domain.pl',
 	  'args' => [ [ 'domain', $source ], [ 'add-db-exclude', "$db.incompatible" ] ],

@@ -904,13 +904,13 @@ if (%dbmap) {
 		my $temp = &transname();
 		my $mymod = &require_dom_mysql($oldd);
 		# Select the dump charset from the source database's columns
-		my ($cs, $err) = &get_mysql_backup_charset($oldd, $oldname);
+		my ($cs, $err, $params) = &get_mysql_backup_charset($oldd, $oldname);
 		if (!defined($err)) {
 			# Dump only after charset selection succeeds
 			$err = &foreign_call(
 				$mymod, "backup_database", $oldname, $temp, 0, 1,
 				undef, $cs, undef, undef, undef,
-				&mysql_single_transaction($d, $db));
+				&mysql_single_transaction($d, $db), 0, 0, $params);
 			}
 		if (defined($err)) {
 			&$second_print(&text('clone_mysqlbackup',
@@ -918,8 +918,7 @@ if (%dbmap) {
 			$ok = 0;
 			next;
 			}
-		my ($ex, $out) = &execute_dom_sql_file($d, $db->{'name'},
-							  $temp);
+		my ($ex, $out) = &restore_mysql_dump($d, $db->{'name'}, $temp, $cs);
 		&unlink_file($temp);
 		if ($ex) {
 			&$second_print(&text('clone_mysqlrestore',
@@ -1442,7 +1441,7 @@ return $ex ? $sqlout : undef;
 # Selects a dump charset from the selected tables' text columns.
 # domain selects the MySQL connection; db is the database name.
 # An omitted or empty table list means all tables, as in backup_database.
-# Returns (charset, undef) on success or (undef, error) on failure.
+# Returns (charset, error, [extra dump options]).
 sub get_mysql_backup_charset
 {
 my ($d, $db, $tables) = @_;
@@ -1477,22 +1476,35 @@ eval {
 		$charset = $cs[0];
 		}
 	else {
-		# Use Unicode for mixtures and charsets clients cannot use.
-		# It also works when there are no text columns.
-		# Combine only listed charsets; other mixtures may lose bytes.
+		# Dump text as hex when converting to Unicode could lose bytes.
 		my @unsafe = grep {
 			! /^(ascii|latin1|latin2|utf8|utf8mb3|utf8mb4|ucs2|utf16|utf16le|utf32)$/
 			} @cs;
-		die &text('backup_mysqlcharset', join(', ', @cs))."\n"
-			if (@unsafe);
-		# UCS-2, UTF-16 and UTF-32 cannot be client charsets.
-		# Prefer utf8mb4, with utf8 for servers that lack it.
-		my $supported = &execute_dom_sql(
-			$d, $db, "show character set like 'utf8mb4'");
-		$charset = @{$supported->{'data'}} ? 'utf8mb4' : 'utf8';
+		$charset = @unsafe ? 'binary' : &get_mysql_unicode_charset($d, $db);
 		}
 	};
+# Hex keeps the original bytes, and omitting SET NAMES lets the import use Unicode
+return ($charset, undef, "--hex-blob --skip-set-charset")
+	if (($charset || '') eq 'binary');
 return ($charset, $@ || undef);
+}
+
+# get_mysql_unicode_charset(&domain, db)
+# Returns utf8mb4 if the server supports it, otherwise utf8.
+sub get_mysql_unicode_charset
+{
+my ($d, $db) = @_;
+my $supported = &execute_dom_sql($d, $db, "show character set like 'utf8mb4'");
+return @{$supported->{'data'}} ? 'utf8mb4' : 'utf8';
+}
+
+# restore_mysql_dump(&domain, db, file, dump-charset, [user, pass])
+# Binary dumps still need Unicode for table definitions and JSON.
+sub restore_mysql_dump
+{
+my ($d, $db, $file, $charset, $user, $pass) = @_;
+my $cs = ($charset || '') eq 'binary' ? &get_mysql_unicode_charset($d, $db) : undef;
+return &execute_dom_sql_file($d, $db, $file, $user, $pass, undef, $cs);
 }
 
 # backup_mysql(&domain, file, &options, home-format, differential, [&as-domain],
@@ -1551,7 +1563,6 @@ if ($parameters) {
 		$info{$ik} = $id{$k};
 		}
 	}
-&write_as_domain_user($d, sub { &write_file($file, \%info) });
 &$second_print($text{'setup_done'});
 
 # Back them all up
@@ -1573,14 +1584,15 @@ foreach $db (@dbs) {
 
 	my $mymod = &require_dom_mysql($d);
 	# Keep the dump charset separate from the saved database defaults
-	my ($cs, $err) = &get_mysql_backup_charset($d, $db, $tables);
+	my ($cs, $err, $extra) = &get_mysql_backup_charset($d, $db, $tables);
 	if (!defined($err)) {
 		# Dump only after charset selection succeeds
 		$err = &foreign_call(
 			$mymod, "backup_database", $db, $dbfile, 0, 1, undef,
 			$cs, undef, $tables, $d->{'user'},
 			&mysql_single_transaction($d, $db), 0, $allopts->{'skip'},
-			$parameters);
+			join(" ", grep { $_ } $parameters, $extra) || undef);
+		$info{'dump_charset_'.$db} = $cs if ($cs eq 'binary');
 		}
 	if (!$err) {
 		$err = &validate_mysql_backup($dbfile);
@@ -1609,6 +1621,7 @@ foreach $db (@dbs) {
 		&$second_print($text{'setup_done'});
 		}
 	}
+&write_as_domain_user($d, sub { &write_file($file, \%info) });
 return $ok;
 }
 
@@ -1815,15 +1828,16 @@ foreach my $db (@dbs) {
 			}
 		$db->[1] = $basefile;
 		}
+	my $cs = $info{'dump_charset_'.$db->[0]};
 	my ($ex, $out);
 	if ($asd) {
 		# As the domain owner
-		($ex, $out) = &execute_dom_sql_file($d, $db->[0], $db->[1],
+		($ex, $out) = &restore_mysql_dump($d, $db->[0], $db->[1], $cs,
 				&mysql_user($d), &mysql_pass($d, 1));
 		}
 	else {
 		# As master admin
-		($ex, $out) = &execute_dom_sql_file($d, $db->[0], $db->[1]);
+		($ex, $out) = &restore_mysql_dump($d, $db->[0], $db->[1], $cs);
 		}
 	if ($ex) {
 		&$second_print(&text('restore_mysqlloadfailed',

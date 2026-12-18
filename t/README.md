@@ -80,7 +80,7 @@ To test MySQL backup charset selection on a disposable VM, run
 Install the candidate module first. This group uses the backup, restore and clone
 commands and the MySQL client to compare stored bytes, table definitions and
 database defaults. It covers mixed Latin/Unicode columns, native legacy encodings,
-table exclusions and rejected charset mixtures. It removes both test domains,
+table exclusions and binary dumps for mixed legacy encodings. It removes both test domains,
 accounts, databases and temporary password and client configuration files afterward.
 
 On a disposable Virtualmin Pro host, run
