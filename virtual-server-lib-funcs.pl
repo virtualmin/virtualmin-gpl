@@ -18988,6 +18988,7 @@ my @rv = (
         [ 'shell', 'Command Shell' ],
         [ 'webminlog', 'Webmin Actions Log' ],
         [ 'logviewer', 'System Logs' ],
+        [ 'acme', 'ACME Certificates' ],
         [ 'phpini', 'PHP Configuration' ],
 	);
 &load_plugin_libraries();

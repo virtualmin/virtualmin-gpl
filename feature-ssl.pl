@@ -3422,6 +3422,53 @@ return $info && ($info->{'issuer_cn'} =~ /$re/i ||
 		 $info->{'issuer_o'}  =~ /$re/i);
 }
 
+# list_acme_renewals()
+# Include only domains the current user can manage.
+# Report each shared certificate once, under the domain that owns it.
+# The renewal window excludes the random offset and any delays between retries.
+sub list_acme_renewals
+{
+return () unless (&can_edit_ssl());
+my @rv;
+foreach my $d (&list_domains()) {
+	next unless (&can_edit_domain($d));
+	next if (!$d->{'letsencrypt_renew'} || $d->{'ssl_same'} ||
+		 !&domain_has_ssl_cert($d));
+	my $info = &cert_info($d);
+	my $managed = $info && &is_acme_cert($info);
+	next if (!$managed && !$d->{'letsencrypt_last'} &&
+		 !$d->{'letsencrypt_last_failure'} && !$d->{'letsencrypt_id'});
+	my $expiry = $info && &parse_notafter_date($info->{'notafter'});
+	my $issued = $info && &parse_notafter_date($info->{'notbefore'});
+	my $window = $managed && $expiry ?
+		&letsencrypt_renewal_before_seconds($issued, $expiry) : undef;
+	# Older certificate readers can omit the installed key details.
+	my $key = $info || {};
+	if ($info && (!$key->{'algo'} || !$key->{'size'}) && $d->{'ssl_cert'}) {
+		&foreign_require("webmin");
+		my $extra = &webmin::cert_info($d->{'ssl_cert'});
+		$key = { %$extra, %$info };
+		}
+	# Match the renewal worker, which sends email by default.
+	my $email = $d->{'letsencrypt_email'} || 0;
+	my $policy = $email == 0 ? 'always' : $email == 1 ? 'failure' : 'never';
+	push(@rv, { 'id' => $d->{'id'}, 'domain' => $d->{'dom'},
+		    'link' => "cert_form.cgi?dom=".&urlize($d->{'id'})."&mode=lets",
+		    'names' => $info ? [ &list_domain_certificate($info) ] : [],
+		    'algo' => $key->{'algo'}, 'size' => $key->{'size'},
+		    'renewal_email' => $policy,
+		    'email_master' => &master_admin() && $policy ne 'never' &&
+				      $d->{'letsencrypt_email_master'} &&
+				      $gconfig{'webmin_email_to'} ? 1 : 0,
+		    'issuer' => $info && ($info->{'issuer_o'} || $info->{'issuer_cn'}),
+		    'disabled' => $d->{'disabled'}, 'managed' => $managed,
+		    'expires' => $expiry, 'window' => $window,
+		    'success' => $d->{'letsencrypt_last_success'},
+		    'failure' => $d->{'letsencrypt_last_failure'} });
+	}
+return @rv;
+}
+
 # apply_letsencrypt_cert_renewals()
 # Check all domains that need a new Let's Encrypt cert
 sub apply_letsencrypt_cert_renewals
@@ -3602,7 +3649,7 @@ if ($d->{'letsencrypt_id'} && defined(&list_acme_providers)) {
 my ($ok, $cert, $key, $chain) =
 	&request_domain_letsencrypt_cert($d, \@dnames, 0,
 	    $d->{'letsencrypt_size'}, undef, $d->{'letsencrypt_ctype'},
-	    $acme, $d->{'letsencrypt_subset'});
+	    $acme, $d->{'letsencrypt_subset'}, 0, 1);
 &after_letsencrypt_website($d, $before);
 
 my ($subject, $body);
@@ -4002,12 +4049,14 @@ return undef;
 
 # request_domain_letsencrypt_cert(&domain, &dnames, [staging], [size], [mode],
 # 				  [key-type], [&acme], [allow-subset],
-# 				  [new-domain])
+# 				  [new-domain], [renewal])
 # Attempts to request a Let's Encrypt cert for a domain, trying both web and
 # DNS modes if possible. The key type must be one of 'rsa' or 'ecdsa'
 sub request_domain_letsencrypt_cert
 {
-my ($d, $dnames, $staging, $size, $mode, $ctype, $acme, $subset, $newdom) = @_;
+my ($d, $dnames, $staging, $size, $mode, $ctype, $acme, $subset,
+    $newdom, $renewal) = @_;
+my $source = $renewal ? "virtualmin_renew" : "virtualmin";
 my $tmpl = &get_template($d->{'template'});
 my ($server, $keytype, $hmac);
 if ($acme) {
@@ -4054,14 +4103,13 @@ $acme_email ||= join(",", &extract_address_parts(&get_global_from_address()));
 if (&domain_has_website($d) && !@wilds && (!$mode || $mode eq "web")) {
 	# Wait for DNS propagation before initial web validation
 	if ($newdom) {
-		my %webmin_mod_config = &foreign_config("webmin");
-		sleep($webmin_mod_config{'letsencrypt_dns_wait'} // 10);
+		sleep($webmin::acme_settings->{'dns_wait'});
 		}
 	# Try using website first
 	($ok, $cert, $key, $chain) = &webmin::request_letsencrypt_cert(
 		$dnames, $phd, $d->{'emailto'}, $size, "web", $staging,
 		$acme_email, $actype, $actype_reuse,
-		$server, $keytype, $hmac, $subset);
+		$server, $keytype, $hmac, $subset, $source);
 	push(@errs, &text('letsencrypt_eweb', $cert)) if (!$ok);
 	}
 # DNS validation cannot prove control of IP identifiers, so never fall
@@ -4071,7 +4119,7 @@ if (!$ok && !$has_ips && $d->{'dns'} && (!$mode || $mode eq "dns")) {
 	($ok, $cert, $key, $chain) = &webmin::request_letsencrypt_cert(
 		$dnames, undef, $d->{'emailto'}, $size, "dns", $staging,
 		$acme_email, $actype, $actype_reuse,
-		$server, $keytype, $hmac, $subset);
+		$server, $keytype, $hmac, $subset, $source);
 	push(@errs, &text('letsencrypt_edns', $cert)) if (!$ok);
 	&clear_domain_dns_records_and_file($d);
 	}

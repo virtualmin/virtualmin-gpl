@@ -33,6 +33,7 @@ avail_xterm=0
 avail_webminlog=1
 avail_syslog=1
 avail_logviewer=1
+avail_acme=0
 avail_bind8=1
 display_max=
 udisplay_max=
