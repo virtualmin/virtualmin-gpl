@@ -4153,7 +4153,7 @@ foreach my $f (@$feats) {
 	if ($d->{$f} && $config{$f}) {
 		my $vfunc = "validate_$f";
 		my $err = $f eq "dns" ? &$vfunc($d, undef, 1)
-				      : &$vfunc($d);
+				      : &$vfunc($d, 1);
 		if ($err) {
 			push(@rv, { 'desc' => $text{'feature_'.$f},
 				    'error' => $err });
