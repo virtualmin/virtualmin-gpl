@@ -4099,6 +4099,18 @@ foreach my $mode ('mixed', 'cp932', 'armscii8', 'binary') {
 	# A view's charset must not influence the encoding of dumped table rows.
 	$setup .= 'CREATE VIEW charset_view AS SELECT CONVERT(s USING utf8mb4) AS s FROM native; '
 		if $mode ne 'mixed';
+	if ($mode eq 'binary') {
+		# Binary dumps must still be imported over Unicode. Otherwise the
+		# latin1 default changes, and MySQL also rejects the JSON text.
+		$setup .= 'ALTER TABLE incompatible ADD l VARCHAR(10) CHARACTER SET latin1 '.
+			'DEFAULT _utf8mb4 0xC3A9, ADD j JSON; '.
+			"UPDATE incompatible SET j = JSON_OBJECT('s', s); ";
+		$snapshot .= "SELECT 'json', HEX(j) FROM incompatible; ".
+			"SELECT 'default', HEX(COLUMN_DEFAULT) FROM information_schema.COLUMNS ".
+			"WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'incompatible' ".
+			"AND COLUMN_NAME = 'l'; ";
+		push(@expected, '^json\s+\S*F09F9880', '^default\s+\S*C3A9');
+		}
 	my $charset = $mode eq 'mixed' ? 'utf8mb4' : $mode;
 	push(@$mysqlcharset_tests,
 		# Check source bytes before using them as expected results.
@@ -4119,7 +4131,8 @@ foreach my $mode ('mixed', 'cp932', 'armscii8', 'binary') {
 		{ 'command' => 'tar -xzOf '.&quote_path($archive).' '.
 			&quote_path('./'.$source.'_mysql_'.$db),
 		  'label' => "Check $mode dump encoding",
-		  'grep' => $mode eq 'binary' ? '0x29A429A4' : 'SET NAMES '.$charset,
+		  $mode eq 'binary' ? ( 'grep' => '0x29A429A4', 'antigrep' => 'SET NAMES' )
+				    : ( 'grep' => 'SET NAMES '.$charset ),
 		},
 		# Restore must recreate both the data and the original Latin-1 defaults.
 		{ 'command' => 'restore-domain.pl',

@@ -78,8 +78,9 @@ return version->parse('v'.$_[0]) <=> version->parse('v'.$_[1]);
 	# Preserve bytes that would be lost in a Unicode conversion.
 	foreach my $charsets ([qw(cp932 utf8mb4)], [qw(armscii8 latin1)], [qw(greek latin1 utf8)]) {
 		$rows = [ map { [ $_, $_, 'varchar' ] } @$charsets ];
-		my ($cs, $err) = &get_mysql_backup_charset($dom, 'appdb');
-		is_deeply([ $cs, $err ], [ 'binary', undef ], "@{$charsets} use a binary dump");
+		is_deeply([ &get_mysql_backup_charset($dom, 'appdb') ],
+			[ 'binary', undef, '--hex-blob --skip-set-charset' ],
+			"@{$charsets} use a hex dump without SET NAMES");
 		}
 	# Honor table exclusions and bind database names as SQL values.
 	$rows = [ [ 'keep', 'cp932', 'varchar' ], [ 'omit', 'utf8mb4', 'varchar' ] ];
