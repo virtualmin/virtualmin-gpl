@@ -2355,10 +2355,10 @@ if ($ok) {
 		else {
 			# Other formats use uncompress | tar
 			my $comp = $cf == 1 ? &get_gunzip_command()." -c" :
-				      $cf == 2 ? "uncompress -c" :
-				      $cf == 3 ? &get_bunzip2_command()." -c" :
-				      $cf == 6 ? &get_unzstd_command() :
-						 "cat";
+				   $cf == 2 ? "uncompress -c" :
+				   $cf == 3 ? &get_bunzip2_command()." -c" :
+				   $cf == 6 ? &get_unzstd_command() :
+					      "cat";
 			my ($compcmd) = &split_quoted_string($comp);
 			if (!&has_command($compcmd)) {
 				&$second_print(&text('restore_zipcmd',
@@ -2423,10 +2423,10 @@ if ($ok) {
 		# Do the actual extraction
 		if ($cf == 4) {
 			# Using unzip command
-			$reader = "unzip $q $extract";
+			my $cmd = "unzip $q $extract";
 			if ($asowner && $mode == 0) {
-				$reader = &command_as_user(
-					$doms[0]->{'user'}, 0, $reader);
+				$cmd = &command_as_user(
+					$doms[0]->{'user'}, 0, $cmd);
 				}
 			&execute_command("cd ".quotemeta($restoredir)." && ".
 				$reader, undef,
@@ -2434,10 +2434,14 @@ if ($ok) {
 			}
 		else {
 			# Using tar pipeline
+			my $cmd = &make_tar_command("xf", "-", $extract);
+			if ($asowner && $mode == 0) {
+				$cmd = &command_as_user(
+					$doms[0]->{'user'}, 0, $cmd);
+				}
 			&execute_command(
 			    "cd ".quotemeta($restoredir)." && ".
-			    "($reader | ".
-			    &make_tar_command("xf", "-", $extract).")", undef,
+			    "(".$reader." | ".$cmd.")", undef,
 			    \$out, \$out);
 			}
 		if ($?) {
