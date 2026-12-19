@@ -252,7 +252,10 @@ if (&master_admin()) {
 	# Show domain registration expiry date and add color based on time
 	if ($d->{'whois_expiry'}) {
 		my $exp = &make_date($d->{'whois_expiry'});
-		if ($now > $d->{'whois_expiry'}) {
+		if ($d->{'whois_autorenew_period'}) {
+			$exp = &ui_text_color(&text('edit_whois_grace', $exp), 'warn');
+			}
+		elsif ($now > $d->{'whois_expiry'}) {
 			$exp = &ui_text_color($exp, 'danger');
 			}
 		elsif ($now > $d->{'whois_expiry'} - 7*24*60*60) {

@@ -13383,9 +13383,10 @@ foreach my $d (&list_domains()) {
 	}
 
 # Check for impending domain registrar expiry
-my (@whois_expired, @whois_nearly);
+my (%expiry_links, @edoms);
 foreach my $d (&list_domains()) {
 	next if (!$d->{'whois_expiry'});
+	next if ($d->{'whois_expiry'} >= $now + 7*24*60*60);
 	next if ($d->{'disabled'});
 	next if ($d->{'whois_ignore'});
 
@@ -13404,49 +13405,28 @@ foreach my $d (&list_domains()) {
 			}
 		}
 
-	# Tell if domain is already expired
-	if ($d->{'whois_expiry'} < $now) {
-		push(@whois_expired, $d);
-		}
-	# Warn 7 days before domain expiry
-	elsif ($d->{'whois_expiry'} < $now + 7*24*60*60) {
-		push(@whois_nearly, $d);
-		}
+	# A registry can report the old expiry date during auto-renewal.
+	my $key = $d->{'whois_autorenew_period'} ? 'index_expirygrace' :
+		  $d->{'whois_expiry'} < $now ? 'index_expiryexpired' :
+		  'index_expirynearly';
+	push(@{$expiry_links{$key}}, &ui_link(
+		"$wp/$module_name/summary_domain.cgi?dom=$d->{'id'}",
+		&show_domain_name($d)));
+	push(@edoms, $d->{'dom'});
 	}
-if (@whois_expired || @whois_nearly) {
-	my $exp;
-	if (@whois_expired) {
-		my $gluechar = ", ";
-		if (scalar(@whois_expired) == 1) {
-			$gluechar = "";
-			}
-		$expiry_text .= &text('index_expiryexpired',
-			join($gluechar, map { "<a href=\"$wp/$module_name/summary_domain.cgi?dom=$_->{'id'}\">@{[&show_domain_name($_)]}</a>" } @whois_expired));
-		$exp++;
+if (@edoms) {
+	my @lines;
+	foreach my $key ('index_expiryexpired', 'index_expirynearly',
+			 'index_expirygrace') {
+		push(@lines, &text($key, join(", ", @{$expiry_links{$key}})))
+			if ($expiry_links{$key});
 		}
-	if (@whois_nearly) {
-		my $gluechar = ", ";
-		if (scalar(@whois_nearly) == 1) {
-			$gluechar = "";
-			}
-		my $nl = $exp ? "<br>" : "";
-		$expiry_text .= $nl . &text('index_expirynearly',
-			join($gluechar, map { "<a href=\"$wp/$module_name/summary_domain.cgi?dom=$_->{'id'}\">@{[&show_domain_name($_)]}</a>" } @whois_nearly));
-		}
-	if (@whois_expired || @whois_nearly) {
-		my @edoms;
-		push(@edoms, map { $_->{'dom'} } @whois_expired) if (@whois_expired);
-		push(@edoms, map { $_->{'dom'} } @whois_nearly) if (@whois_nearly);
-		@edoms = &unique(@edoms);
-		my $expiry_form .= &ui_form_start(
-			"$wp/$module_name/recollect_whois.cgi");
-		$expiry_form .= &ui_hidden("doms", join(" ", @edoms))."\n".
-		$expiry_form .= &ui_submit($text{'index_drefresh'});
-		$expiry_form .= &ui_submit($text{'index_dignore'}, "ignore");
-		$expiry_form .= &ui_form_end();
-		$expiry_text .= $expiry_form;
-		}
-	push(@rv, $expiry_text);
+	my $form = &ui_form_start("$wp/$module_name/recollect_whois.cgi");
+	$form .= &ui_hidden("doms", join(" ", &unique(@edoms)))."\n";
+	$form .= &ui_submit($text{'index_drefresh'});
+	$form .= &ui_submit($text{'index_dignore'}, "ignore");
+	$form .= &ui_form_end();
+	push(@rv, join("<br>", @lines).$form);
 	}
 
 # Warn about the frozen Ubuntu PHP PPA

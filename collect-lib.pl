@@ -245,10 +245,10 @@ my ($prefix, $suffix) = &under_public_dns_suffix($name, 1);
 
 # A domain without its own WHOIS record needs no lookup or cleanup when no
 # cached WHOIS data exists. Return before locking or reading the file again.
+my @whois_keys = ('whois_next', 'whois_last', 'whois_err', 'whois_expiry',
+		  'whois_autorenew_period');
 return 0 if ((!$suffix || $prefix =~ /\./) &&
-	     !grep { exists($listed->{$_}) }
-		   ('whois_next', 'whois_last', 'whois_err',
-		    'whois_expiry'));
+	     !grep { exists($listed->{$_}) } @whois_keys);
 &lock_domain($id);
 my $domain = &get_domain($id, undef, 1);
 if (!$domain) {
@@ -268,8 +268,7 @@ if ($domain->{'dom'} ne $name) {
 # Remove cached WHOIS data from other domains.
 if (!$suffix || $prefix =~ /\./) {
 	my $changed = 0;
-	foreach my $key ('whois_next', 'whois_last', 'whois_err',
-			'whois_expiry') {
+	foreach my $key (@whois_keys) {
 		$changed++ if (exists($domain->{$key}));
 		delete($domain->{$key});
 		}
@@ -282,7 +281,7 @@ if (!$suffix || $prefix =~ /\./) {
 my $old_whois_last = $domain->{'whois_last'} || 0;
 &unlock_domain($id);
 
-my ($expiry, $error) = &get_whois_expiry($domain);
+my ($expiry, $error, $grace) = &get_whois_expiry($domain);
 
 # Lock and re-read the domain after the lookup. Save only if its name and last
 # lookup time are unchanged.
@@ -295,6 +294,7 @@ if ($current && $current->{'dom'} eq $name &&
 	$current->{'whois_last'} = $now;
 	$current->{'whois_err'} = $error;
 	$current->{'whois_expiry'} = $expiry;
+	$current->{'whois_autorenew_period'} = $grace;
 	&save_domain($current);
 	}
 &unlock_domain($id);

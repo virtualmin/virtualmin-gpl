@@ -5659,8 +5659,8 @@ return $r->{'type'} eq 'NSEC' || $r->{'type'} eq 'NSEC3' ||
 }
 
 # get_whois_expiry(&domain)
-# Returns the Unix time that a DNS domain is going to expire at it's registrar,
-# and an error message.
+# Returns the registration expiry time, any lookup error and whether the
+# registry reports an auto-renewal grace period.
 sub get_whois_expiry
 {
 my ($d) = @_;
@@ -5704,7 +5704,8 @@ eval {
     $tm = timegm($+{second}, $+{minute}, $+{hour}, $+{day}, &$monther($+{month})-1, $+{year});
     };
 return (0, "Expiry date is not valid") if ($@);
-return ($tm);
+my $grace = $out =~ /^\h*Domain Status:\h*autoRenewPeriod(?:\s|$)/mi;
+return ($tm, undef, $grace);
 }
 
 # save_dns_submode(&domain, enabled?, [&old-domain])
