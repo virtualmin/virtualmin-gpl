@@ -2429,7 +2429,7 @@ if ($ok) {
 					$doms[0]->{'user'}, 0, $cmd);
 				}
 			&execute_command("cd ".quotemeta($restoredir)." && ".
-				$reader, undef,
+				$cmd, undef,
 				\$out, \$out);
 			}
 		else {
