@@ -253,7 +253,10 @@ if (&master_admin()) {
 	if ($d->{'whois_expiry'}) {
 		my $exp = &make_date($d->{'whois_expiry'});
 		if ($d->{'whois_autorenew_period'}) {
-			$exp = &ui_text_color(&text('edit_whois_grace', $exp), 'warn');
+			$exp = $now >= $d->{'whois_next'} ?
+				&text('edit_whois_grace_stale', $exp, &make_date($d->{'whois_last'})) :
+				&text('edit_whois_grace', $exp);
+			$exp = &ui_text_color($exp, 'warn');
 			}
 		elsif ($now > $d->{'whois_expiry'}) {
 			$exp = &ui_text_color($exp, 'danger');
