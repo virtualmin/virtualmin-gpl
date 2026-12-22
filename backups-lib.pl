@@ -4049,9 +4049,11 @@ elsif ($mode == 2 || $mode == 13) {
 		# First try file with .info or .dom extension
 		&$cfunc(($user ? "$user\@" : "")."$qserver:$path".$sfx,
 			  $temp, $pass, \$err, $port, $asuser);
-		if ($err) {
+		if ($err || !-e $temp) {
 			# Fall back to .info or .dom files in directory
-			&make_dir($temp, 0700);
+			$asd
+			  ? &make_dir_as_domain_user($asd, $temp, 0700)
+			  : &make_dir($temp, 0700);
 			&$cfunc(($user ? "$user\@" : "").
 				  $qserver.":".$path."/*".$sfx,
 				  $temp, $pass, \$err, $port, $asuser);
