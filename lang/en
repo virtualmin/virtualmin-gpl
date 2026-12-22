@@ -3088,6 +3088,7 @@ restore_done_ui=Restore complete
 restore_first=Extracting backup archive file ..
 restore_first2=Extracting backup archive files ..
 restore_firstfailed=.. extraction of $1 failed : $2
+restore_elink=The backup contains the link $1, which cannot be restored by the domain owner
 restore_badkey=.. backup was not signed with key $1 : $2
 restore_zipcmd=.. decompression command $1 is not installed
 restore_ezipcmd=Decompression command $1 is not installed

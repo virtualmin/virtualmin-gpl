@@ -154,7 +154,8 @@ if ($crmode == 1) {
 
 # Check what's in the backup
 &$first_print($text{'restore_contents'});
-($cont, $contdoms) = &backup_contents($src, 1, $key, $d);
+($cont, $contdoms) = &backup_contents($src, 1, $key,
+				      $safe_backup && !$mode ? undef : $d);
 if ($log && ref($cont)) {
 	# Limit to domains in the backup that the user has access to
 	my %dnames = map { $_, 1 } &backup_log_own_domains($log);
