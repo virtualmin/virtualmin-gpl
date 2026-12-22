@@ -917,7 +917,7 @@ DOMAIN: foreach $d (sort { $a->{'dom'} cmp $b->{'dom'} } @$doms) {
 		if ($derr) {
 			&$second_print(&text('backup_ebackupdir',
 				"<tt>$backupdir</tt>", $derr));
-			$dok = 1;
+			$dok = 0;
 			goto DOMAINFAILED;
 			}
 		# If this script exits unexpectedly, cleaup the temporary dir
