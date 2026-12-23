@@ -601,7 +601,7 @@ $mailboxes::no_permanent_index = 1;
 my %usermap;
 if ($got{'mail'}) {
 	# Migrate mail users
-	&cpanel_migrate_mailboxes($dom, \%dom, \%usermap, $homesrc);
+	&cpanel_migrate_mailboxes($dom, \%dom, \%usermap, $homesrc, \%taken);
 	}
 
 # Move server owner's inbox file
@@ -1051,7 +1051,7 @@ foreach my $pdom (&unique(@parked)) {
 			       $parentdom->{'user'});
 	if ($alias{'mail'}) {
 		&cpanel_migrate_mailboxes(
-			$alias{'dom'}, \%alias, undef, $homesrc);
+			$alias{'dom'}, \%alias, undef, $homesrc, \%taken);
 		}
 
 	# Create parked domain aliases
@@ -1079,7 +1079,7 @@ foreach my $l (@$lref) {
 &create_sub_domains(1, $userdir);
 
 # Create addon domains
-&create_addon_domains(0, $userdir, $homesrc);
+&create_addon_domains(0, $userdir, $homesrc, \%taken);
 
 # Create sub-domains again, to catch those for which an addon target exists now
 &create_sub_domains(0, $userdir);
@@ -1207,7 +1207,7 @@ return wantarray ? ( \%rv, $pos ) : \%rv;
 
 sub create_addon_domains
 {
-my ($skip_missing_target, $userdir, $homesrc) = @_;
+my ($skip_missing_target, $userdir, $homesrc, $taken) = @_;
 
 # Create addon domains as alias domains
 opendir(VF, "$userdir/vf");
@@ -1265,7 +1265,7 @@ foreach my $vf (readdir(VF)) {
 			       $parentdom->{'user'});
 	if ($alias{'mail'}) {
 		&cpanel_migrate_mailboxes(
-			$alias{'dom'}, \%alias, undef, $homesrc);
+			$alias{'dom'}, \%alias, undef, $homesrc, $taken);
 		}
 	&$outdent_print();
 	&$second_print($text{'setup_done'});
@@ -1464,11 +1464,11 @@ foreach my $vf (readdir(VF)) {
 closedir(VF);
 }
 
-# cpanel_migrate_mailboxes(domain-name, &domain, &user-map, homesrc)
+# cpanel_migrate_mailboxes(domain-name, &domain, &user-map, homesrc, &taken)
 # Re-create mailbox users from a cPanel backup
 sub cpanel_migrate_mailboxes
 {
-my ($dom, $d, $usermap, $homesrc) = @_;
+my ($dom, $d, $usermap, $homesrc, $taken) = @_;
 &foreign_require("mailboxes");
 &$first_print("Re-creating mail users for $dom ..");
 my $mcount = 0;
@@ -1504,7 +1504,7 @@ while(<PASSWD>) {
 	my $uinfo = &create_initial_user($d);
 	$uinfo->{'user'} = &userdom_name(lc($muser), $d);
 	$uinfo->{'pass'} = $pass{$muser};
-	$uinfo->{'uid'} = &allocate_uid(\%taken);
+	$uinfo->{'uid'} = &allocate_uid($taken);
 	$uinfo->{'gid'} = $d->{'gid'};
 	$uinfo->{'real'} = $mreal;
 	$uinfo->{'home'} = "$d->{'home'}/$config{'homes_dir'}/".
@@ -1514,7 +1514,7 @@ while(<PASSWD>) {
 	$uinfo->{'quota'} = $quota{$muser};
 	&create_user_home($uinfo, $d, 1);
 	&create_user($uinfo, $d);
-	$taken{$uinfo->{'uid'}}++;
+	$taken->{$uinfo->{'uid'}}++;
 	my ($crfile, $crtype) = &create_mail_file($uinfo, $d);
 
 	# Move his mail files
