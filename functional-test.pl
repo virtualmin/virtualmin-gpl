@@ -7506,7 +7506,7 @@ $ownerremote_tests = [
 	# Remote API access is denied to the domain owner by default
 	{ 'command' => &owner_remote_api_command(
 		       "program=list-databases&domain=$test_domain"),
-	  'grep' => 'ERROR: You are not allowed to run remote commands',
+	  'grep' => 'ERROR: You are not allowed to run the command list-databases',
 	  'ignorefail' => 1,
 	},
 
@@ -7528,7 +7528,7 @@ $ownerremote_tests = [
 	# Commands outside the audited registry remain unavailable
 	{ 'command' => &owner_remote_api_command(
 		       "program=modify-limits&domain=$test_domain&can-edit=dbs"),
-	  'grep' => 'ERROR: You are not allowed to run remote commands',
+	  'grep' => 'ERROR: You are not allowed to run the command modify-limits',
 	  'ignorefail' => 1,
 	},
 
