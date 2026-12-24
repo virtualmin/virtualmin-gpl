@@ -5493,6 +5493,7 @@ elsif ($mode == 13) {
 		$pass = $in{$name."_sftpkey"};
 		$pass =~ s/\//\|/g;
 		}
+	$pass =~ /[\x00-\x1F\x7F]/ && &error($text{'backup_epass2'});
 	return "sftp://".$in{$name."_sfuser"}.":".$pass."\@".
 	       $in{$name."_sfserver"}.":".$in{$name."_sfpath"};
 	}
