@@ -7745,8 +7745,11 @@ my ($fh, $fpid) = &proc::pty_process_exec($cmd);
 my $out;
 my $nopass = 0;
 my $idx = 0;
+my $sentpass = 0;
 while(1) {
-	my $rv = &wait_for($fh, "password:", "yes\\/no", ".*\n",
+	my $rv = &wait_for($fh, $sentpass ? ( ) : ( "password:" ),
+				"yes\\/no",
+				".*\n",
 				$sftp ? ( "sftp>" ): ( ));
 	$out .= $wait_for_input;
 	if ($rv == 0) {
@@ -7756,6 +7759,7 @@ while(1) {
 			last;
 			}
 		syswrite($fh, "$pass\n");
+		$sentpass = 1;
 		}
 	elsif ($rv == 1) {
 		# Key verification request
