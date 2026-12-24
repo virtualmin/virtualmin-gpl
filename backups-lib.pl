@@ -5451,7 +5451,8 @@ elsif ($mode == 2) {
 		&error($text{'backup_eserver2a'});
 	$port =~ /^\d*$/ || &error($text{'backup_eport'});
 	$in{$name."_spath"} =~ /\S/ || &error($text{'backup_epath'});
-	$in{$name."_suser"} =~ /^[^:\/ ]*$/ || &error($text{'backup_euser2'});
+	$in{$name."_suser"} =~ /^[^:\/ \t\r\n]*$/ || &error($text{'backup_euser2'});
+	$in{$name."_suser"} =~ /^\-/ && &error($text{'backup_euser2'});
 	if ($in{$name."_spath"} ne "/") {
 		# Strip trailing /
 		$in{$name."_spath"} =~ s/\/+$//;
@@ -5481,7 +5482,8 @@ elsif ($mode == 13) {
 		&error($text{'backup_eserver2a'});
 	$port =~ /^\d*$/ || &error($text{'backup_eport'});
 	$in{$name."_sfpath"} =~ /\S/ || &error($text{'backup_epath'});
-	$in{$name."_sfuser"} =~ /^[^:\/ ]*$/ || &error($text{'backup_euser2'});
+	$in{$name."_sfuser"} =~ /^[^:\/ \t\r\n]*$/ || &error($text{'backup_euser2'});
+	$in{$name."_sfuser"} =~ /^\-/ && &error($text{'backup_euser2'});
 	if ($in{$name."_sfpath"} ne "/") {
 		# Strip trailing /
 		$in{$name."_sfpath"} =~ s/\/+$//;
