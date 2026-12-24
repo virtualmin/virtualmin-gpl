@@ -194,6 +194,9 @@ while(@ARGV > 0) {
 	elsif ($a eq "--max-output") {
 		$max_output = shift(@ARGV);
 		}
+	elsif ($a eq "--max-php-version") {
+		$max_php_version = shift(@ARGV);
+		}
 	elsif ($a eq "--timeout") {
 		$timeout = shift(@ARGV);
 		}
