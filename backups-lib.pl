@@ -2211,6 +2211,8 @@ if ($mode == 0) {
 	$file = $path;
 	}
 my $starpass = "*" x length($pass);
+# Keep root's downloads out of owner-writable directories.
+my $root_download = $mode > 0 && $mode != 2 && $mode != 13;
 if ($mode > 0) {
 	# Need to download to temp file/directory first
 	&$first_print($mode == 1 || $mode == 14 ? $text{'restore_download'} :
@@ -2223,7 +2225,7 @@ if ($mode > 0) {
 		      $mode == 11 ? $text{'restore_downloadaz'} :
 		      $mode == 12 ? $text{'restore_downloaddr'} :
 				   $text{'restore_downloadssh'});
-	$backup = &transname_owned($asd);
+	$backup = &transname_owned($root_download ? undef : $asd);
 	my $tstart = time();
 	my $derr = &download_backup($_[0], $backup,
 		[ map { $_->{'dom'} } @$doms ], $vbs, 0, $asd);
@@ -2305,7 +2307,9 @@ if ($ok) {
 		# case all files need to be extracted.
 		if (-r $f.".info" && !@$vbs && -d $backup) {
 			my $info = &unserialise_variable(
-					&read_file_contents($f.".info"));
+				$asd && !$root_download ?
+				&read_file_contents_as_domain_user($asd, $f.".info") :
+				&read_file_contents($f.".info"));
 			if ($info) {
 				my @wantdoms = grep { $info->{$_->{'dom'}} }
 						       @$doms;
@@ -2321,7 +2325,7 @@ if ($ok) {
 		# Create command to read the file, as the correct user and
 		# possibly with decryption
 		my $catter = "cat $q";
-		if ($asowner && $mode == 0) {
+		if ($asowner && !$root_download) {
 			$catter = &command_as_user(
 				$doms[0]->{'user'}, 0, $catter);
 			}
@@ -2339,7 +2343,7 @@ if ($ok) {
 				$ok = 0;
 				last;
 				}
-			if ($asowner && $mode == 0) {
+			if ($asowner && !$root_download) {
 				# Read as domain owner, to prevent access to
 				# other files
 				$reader = &command_as_user(
@@ -2420,13 +2424,17 @@ if ($ok) {
 				}
 			}
 
-		# Do the actual extraction
+		# Let the owner extract the archive, including downloads by root.
+		if ($asowner) {
+			&set_ownership_permissions($asuser, undef, undef, $restoredir);
+			&set_ownership_permissions($asuser, undef, 0600, $f)
+				if ($root_download);
+			}
 		if ($cf == 4) {
 			# Using unzip command
 			my $cmd = "unzip $q $extract";
-			if ($asowner && $mode == 0) {
-				$cmd = &command_as_user(
-					$doms[0]->{'user'}, 0, $cmd);
+			if ($asowner) {
+				$cmd = &command_as_user($asuser, 0, $cmd);
 				}
 			&execute_command("cd ".quotemeta($restoredir)." && ".
 				$cmd, undef,
@@ -2435,9 +2443,8 @@ if ($ok) {
 		else {
 			# Using tar pipeline
 			my $cmd = &make_tar_command("xf", "-", $extract);
-			if ($asowner && $mode == 0) {
-				$cmd = &command_as_user(
-					$doms[0]->{'user'}, 0, $cmd);
+			if ($asowner) {
+				$cmd = &command_as_user($asuser, 0, $cmd);
 				}
 			&execute_command(
 			    "cd ".quotemeta($restoredir)." && ".
@@ -2450,14 +2457,35 @@ if ($ok) {
 			$ok = 0;
 			last;
 			}
-		&set_ownership_permissions(undef, undef, 0711, $restoredir);
+		# Take back the directory before root moves or reads any files.
+		my $rerr;
+		&set_ownership_permissions(0, undef, 0711, $restoredir) ||
+			($rerr = "$restoredir : $!");
 
-		if ($homeformat{$f}) {
+		if (!$rerr && $homeformat{$f} && !-l "$restoredir/.backup") {
 			# Move the .backup contents to the restore dir, as
 			# expected by later code
 			&execute_command(
 				"mv ".quotemeta("$restoredir/.backup")."/* ".
 				      quotemeta($restoredir));
+			}
+
+		# Root reads the top-level feature files. Reject links there.
+		if (!$rerr && $asowner) {
+			if (opendir(my $rdir, $restoredir)) {
+				my ($link) = grep { -l "$restoredir/$_" } readdir($rdir);
+				$rerr = &text('restore_elink',
+					"<tt>".&html_escape($link)."</tt>") if defined($link);
+				}
+			else {
+				$rerr = "$restoredir : $!";
+				}
+			}
+		if ($rerr) {
+			&$second_print(&text('restore_firstfailed',
+					     "<tt>$f</tt>", $rerr));
+			$ok = 0;
+			last;
 			}
 		}
 	&$second_print($text{'setup_done'}) if ($ok);
@@ -3309,7 +3337,7 @@ if ($ok) {
 						# Call the restore function
 						$fok = &$rfunc($d, $ffile,
 						     $opts->{$f}, $opts, $hft,
-						     \%oldd, $asowner, $key);
+						     \%oldd, $asd, $key);
 						}
 					}
 				elsif (&indexof($f, @bplugins) >= 0 &&
@@ -3535,6 +3563,15 @@ sub backup_contents
 my ($file, $wantdoms, $key, $asd) = @_;
 my $backup;
 my ($mode, $user, $pass, $server, $path, $port) = &parse_backup_url($file);
+
+# Only SSH and SFTP download as the owner. Keep root's downloads private.
+$asd = undef if ($mode > 0 && $mode != 2 && $mode != 13);
+# Read .info and .dom files as the owner if the owner can replace them
+# with links to files only root can read.
+my $readfile = sub {
+	return $asd ? &read_file_contents_as_domain_user($asd, $_[0])
+		    : &read_file_contents($_[0]);
+	};
 my $doms;
 if ($mode == 0) {
 	# Canonicalize path
@@ -3565,7 +3602,7 @@ elsif ($mode > 0) {
 			foreach my $f (readdir(INFODIR)) {
 				next if ($f !~ /\.(info|dom)$/);
 				my $oneinfo = &unserialise_variable(
-					&read_file_contents("$infotemp/$f"));
+					&$readfile("$infotemp/$f"));
 				foreach my $dname (keys %$oneinfo) {
 					$info{$dname} = $oneinfo->{$dname};
 					}
@@ -3576,7 +3613,7 @@ elsif ($mode > 0) {
 		else {
 			# One file
 			my $oneinfo = &unserialise_variable(
-					&read_file_contents($infotemp));
+					&$readfile($infotemp));
 			&unlink_file($infotemp);
 			%info = %$oneinfo if (%$oneinfo);
 			}
@@ -3585,7 +3622,7 @@ elsif ($mode > 0) {
 elsif (@ist && $ist[9] >= $fst[9]) {
 	# Local .info file exists, and is new
 	my $oneinfo = &unserialise_variable(
-			&read_file_contents($file.".info"));
+			&$readfile($file.".info"));
 	%info = %$oneinfo if (%$oneinfo);
 	}
 
@@ -3616,7 +3653,7 @@ elsif ($mode > 0) {
 			foreach my $f (readdir(INFODIR)) {
 				next if ($f !~ /\.dom$/);
 				my $onedom = &unserialise_variable(
-					&read_file_contents("$domtemp/$f"));
+					&$readfile("$domtemp/$f"));
 				foreach my $dname (keys %$onedom) {
 					$dom{$dname} = $onedom->{$dname};
 					}
@@ -3627,7 +3664,7 @@ elsif ($mode > 0) {
 		else {
 			# One file
 			my $onedom = &unserialise_variable(
-					&read_file_contents($domtemp));
+					&$readfile($domtemp));
 			&unlink_file($domtemp);
 			%dom = %$onedom if (%$onedom);
 			}
@@ -3636,7 +3673,7 @@ elsif ($mode > 0) {
 elsif (@dst && $dst[9] >= $fst[9]) {
 	# Local .dom file exists, and is new
 	my $onedom = &unserialise_variable(
-			&read_file_contents($file.".dom"));
+			&$readfile($file.".dom"));
 	%dom = %$onedom if (%$onedom);
 	}
 
@@ -3713,21 +3750,17 @@ else {
 	my $q = quotemeta($backup);
 	my $cf = &compression_format($backup, $key);
 	my $comp;
+	my $reader = $cf == 4 ? "unzip -l $q" : "cat $q";
+	$reader = &command_as_user($asd->{'user'}, 0, $reader) if ($asd);
 	if ($cf == 4) {
 		# Special handling for zip
 		if (!&has_command("unzip")) {
 			return &text('restore_ezipcmd', "<tt>unzip</tt>");
 			}
-		$out = &backquote_command("unzip -l $q 2>&1");
+		$out = &backquote_command("$reader 2>&1");
 		}
 	else {
-		my $catter;
-		if ($key) {
-			$catter = &backup_decryption_command($key)." ".$q;
-			}
-		else {
-			$catter = "cat $q";
-			}
+		$reader .= " | ".&backup_decryption_command($key) if ($key);
 		$comp = $cf == 1 ? &get_gunzip_command()." -c" :
 			$cf == 2 ? "uncompress -c" :
 			$cf == 3 ? &get_bunzip2_command()." -c" :
@@ -3738,7 +3771,7 @@ else {
 			return &text('restore_ezipcmd', "<tt>$compcmd</tt>");
 			}
 		$out = &backquote_command(
-			"($catter | $comp | ".
+			"($reader | $comp | ".
 			&make_tar_command("tf", "-").") 2>&1");
 		}
 	if ($?) {
@@ -3771,8 +3804,9 @@ else {
 			}
 		}
 
-	# Extract and read domain files
-	if ($wantdoms) {
+	# Only master admins can re-create domains from these files.
+	# An empty file list would extract the entire archive.
+	if ($wantdoms && @virtfiles && &master_admin() && !$asd) {
 		my $vftemp = &transname();
 		&make_dir($vftemp, 0700);
 		my $qvirtfiles = join(" ", map { quotemeta($_) } @virtfiles);
@@ -3790,6 +3824,7 @@ else {
 		if (!$?) {
 			$doms = [ ];
 			foreach my $f (@virtfiles) {
+				next if (-l "$vftemp/$f" || !-f "$vftemp/$f");
 				my %d;
 				&read_file("$vftemp/$f", \%d);
 				push(@$doms, \%d);
@@ -7989,12 +8024,12 @@ EOF
 }
 
 # can_trust_backup(&log)
-# Returns 1 if a backup can be safely restored by the current user. This is true
-# if the backup was created by root, or by the usewr currently logged in.
+# Trust backups created by root or the current master admin, backups with
+# no recorded username, and backups an admin shared with domain owners.
 sub can_trust_backup
 {
 my ($log) = @_;
-return $log->{'user'} eq $remote_user ||
+return $log->{'user'} eq $remote_user && &master_admin() ||
        $log->{'user'} eq 'root' ||
        !$log->{'user'} ||
        $log->{'ownrestore'};

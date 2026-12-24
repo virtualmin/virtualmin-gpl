@@ -731,8 +731,8 @@ return { 'dirnohomes' => !$in{'dir_homes'},
 }
 
 # restore_dir(&domain, file, &options, &all-options, homeformat?, &oldd,
-# 	      asowner, &key)
-# Extracts the given tar file into server's home directory
+# 	      &as-domain, &key)
+# Extracts a TAR or ZIP archive into the virtual server's home directory.
 sub restore_dir
 {
 my ($d, $file, $opts, $allopts, $homefmt, $oldd, $asd, $key) = @_;
@@ -815,24 +815,32 @@ my $outfile = &transname();
 my $errfile = &transname();
 my $q = quotemeta($srcfile);
 my $qh = quotemeta($d->{'home'});
-my $catter;
-if ($key && $homefmt) {
-	$catter = &backup_decryption_command($key)." ".$q;
+my $catter = "cat $q";
+if ($asd && ($homefmt || $cf == 4)) {
+	$catter = &command_as_user($asd->{'user'}, 0, $catter);
 	}
-else {
-	$catter = "cat $q";
+if ($key && $homefmt) {
+	$catter .= " | ".&backup_decryption_command($key);
 	}
 
 # Turn off quotas for the domain, to prevent the import failing
 &disable_quotas($d);
 
+my $ziptemp;
 if ($cf == 4) {
 	# Unzip command does un-compression and un-archiving
 	# XXX ZIP doesn't support excludes of paths :-(
 	my $unzip = &has_command("unzip") || "unzip";
+	if ($asd && $asd->{'user'} ne $d->{'user'}) {
+		# Unzip needs a private, seekable copy for the other owner.
+		$ziptemp = &transname_owned($d);
+		$q = quotemeta($ziptemp);
+		}
 	my $unzipcmd = quotemeta($unzip)." -o $q";
 	if ($asd) {
+		$unzipcmd = "(umask 077 && cat >$q) && $unzipcmd" if ($ziptemp);
 		$unzipcmd = &command_as_user($d->{'user'}, 0, $unzipcmd);
+		$unzipcmd = "$catter | $unzipcmd" if ($ziptemp);
 		}
 	&execute_command("cd $qh && $unzipcmd", undef, $outfile, $outfile);
 	}
@@ -846,11 +854,14 @@ else {
 	if ($asd) {
 		# Run extraction as the domain owner for untrusted/as-owner
 		# restores, matching the ZIP restore privilege boundary.
+		&set_ownership_permissions(0, $d->{'ugid'} || $d->{'gid'},
+					   0640, $xtemp);
 		$tarcmd = &command_as_user($d->{'user'}, 0, $tarcmd);
 		}
 	&execute_command("cd $qh && $reader | $tarcmd", undef, $outfile,$errfile);
 	}
 my $ex = $?;
+&unlink_file_as_domain_user($d, $ziptemp) if ($ziptemp);
 my $out = &read_file_contents($outfile);
 $out =~ s/\\([0-7]+)/chr(oct($1))/ge;
 my $err = &read_file_contents($errfile);
