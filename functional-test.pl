@@ -4620,8 +4620,8 @@ $remotebackup_tests = [
 		      [ 'source', "$ssh_backup_prefix/backups" ] ],
 	},
 
-	# Delete the backups file
-	{ 'command' => "rm -rf $remote_backup_dir/$test_domain.tar.gz" },
+	# Remove the SSH backups before SFTP reuses the directory
+	{ 'command' => "rm -rf $remote_backup_dir/backups" },
 
 	#### SFTP tests ####
 
@@ -16323,14 +16323,14 @@ if (length($shortout) > $max_output) {
 	$shortout .= "(Plus ".(length($out) - $max_output)." more bytes...)\n";
 	}
 if (!$t->{'ignorefail'}) {
-	if ($? && !$t->{'fail'} || !$? && $t->{'fail'}) {
+	if ($timed_out || ($? && !$t->{'fail'}) || (!$? && $t->{'fail'})) {
 		print $shortout if ($output || !$t->{'quiet'});
-		if ($t->{'fail'}) {
+		if ($timed_out) {
+			print "    .. timeout after $to seconds\n";
+			}
+		elsif ($t->{'fail'}) {
 			print "    .. failed to fail\n";
 			}
-                elsif ($timed_out) {
-                        print "    .. timeout after $to seconds\n";
-                        }
 		else {
 			print "    .. failed : $?\n";
 			}
