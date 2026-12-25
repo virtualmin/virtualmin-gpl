@@ -7760,7 +7760,7 @@ while(1) {
 			last;
 			}
 		$sentpass++;
-		if ($sendpass > 1) {
+		if ($sentpass > 1) {
 			# Password was requested twice, probably because it
 			# was incorrect
 			last;
