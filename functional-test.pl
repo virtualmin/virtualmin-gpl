@@ -4506,10 +4506,19 @@ $enc_multibackup_tests = &convert_to_encrypted($multibackup_tests);
 $remote_backup_dir = "/home/$test_target_domain_user";
 $ssh_backup_prefix = "ssh://$test_target_domain_user:smeg\@localhost".
 		     $remote_backup_dir;
+$ssh_wrong_prefix = "ssh://$test_target_domain_user:xxx\@localhost".
+		    $remote_backup_dir;
+
 $ftp_backup_prefix = "ftp://$test_target_domain_user:smeg\@localhost".
 		     $remote_backup_dir;
+$ftp_wrong_prefix = "ftp://$test_target_domain_user:xxx\@localhost".
+		    $remote_backup_dir;
+
 $ftps_backup_prefix = "ftps://$test_target_domain_user:smeg\@localhost".
 		      $remote_backup_dir;
+$ftps_wrong_prefix = "ftps://$test_target_domain_user:xxx\@localhost".
+		     $remote_backup_dir;
+
 $sftp_backup_prefix = "sftp://$test_target_domain_user:smeg\@localhost".
 		      $remote_backup_dir;
 $sftp_wrong_prefix = "sftp://$test_target_domain_user:xxx\@localhost".
@@ -4547,6 +4556,8 @@ $remotebackup_tests = [
 		      @create_args, ],
 	},
 
+	#### SSH tests ####
+
 	# Backup via SSH
 	{ 'command' => 'backup-domain.pl',
 	  'args' => [ [ 'domain', $test_domain ],
@@ -4581,8 +4592,38 @@ $remotebackup_tests = [
 		      [ 'source', "$ssh_backup_prefix/$test_subdomain.tar.gz" ] ],
 	},
 
+	# Fail a backup via SSH
+	{ 'command' => 'backup-domain.pl',
+	  'args' => [ [ 'domain', $test_domain ],
+		      [ 'all-features' ],
+		      [ 'dest', "$ssh_wrong_prefix/$test_domain.tar.gz" ] ],
+	  'fail' => 1,
+	},
+
 	# Delete the backups file
 	{ 'command' => "rm -rf $remote_backup_dir/$test_domain.tar.gz" },
+
+	# Backup via SSH in home format
+	{ 'command' => 'backup-domain.pl',
+	  'args' => [ [ 'domain', $test_domain ],
+		      [ 'domain', $test_subdomain ],
+		      [ 'all-features' ],
+		      [ 'newformat' ],
+		      [ 'dest', "$ssh_backup_prefix/backups" ] ],
+	},
+
+	# Restore via SSH in home format
+	{ 'command' => 'restore-domain.pl',
+	  'args' => [ [ 'domain', $test_domain ],
+		      [ 'domain', $test_subdomain ],
+		      [ 'all-features' ],
+		      [ 'source', "$ssh_backup_prefix/backups" ] ],
+	},
+
+	# Delete the backups file
+	{ 'command' => "rm -rf $remote_backup_dir/$test_domain.tar.gz" },
+
+	#### SFTP tests ####
 
 	# Backup via SFTP
 	{ 'command' => 'backup-domain.pl',
@@ -4629,6 +4670,28 @@ $remotebackup_tests = [
 	# Delete the backups file
 	{ 'command' => "rm -rf $remote_backup_dir/$test_domain.tar.gz" },
 
+	# Backup via SFTP in home format
+	{ 'command' => 'backup-domain.pl',
+	  'args' => [ [ 'domain', $test_domain ],
+		      [ 'domain', $test_subdomain ],
+		      [ 'all-features' ],
+		      [ 'newformat' ],
+		      [ 'dest', "$sftp_backup_prefix/backups" ] ],
+	},
+
+	# Restore via SFTP in home format
+	{ 'command' => 'restore-domain.pl',
+	  'args' => [ [ 'domain', $test_domain ],
+		      [ 'domain', $test_subdomain ],
+		      [ 'all-features' ],
+		      [ 'source', "$sftp_backup_prefix/backups" ] ],
+	},
+
+	# Delete the backups file
+	{ 'command' => "rm -rf $remote_backup_dir/$test_domain.tar.gz" },
+
+	#### FTP tests ####
+
 	# Backup via FTP
 	{ 'command' => 'backup-domain.pl',
 	  'args' => [ [ 'domain', $test_domain ],
@@ -4655,21 +4718,12 @@ $remotebackup_tests = [
 		      [ 'source', "$ftp_backup_prefix/$test_subdomain.tar.gz" ] ],
 	},
 
-	# Backup via SSH in home format
+	# Fail a backup via FTP
 	{ 'command' => 'backup-domain.pl',
 	  'args' => [ [ 'domain', $test_domain ],
-		      [ 'domain', $test_subdomain ],
 		      [ 'all-features' ],
-		      [ 'newformat' ],
-		      [ 'dest', "$ssh_backup_prefix/backups" ] ],
-	},
-
-	# Restore via SSH in home format
-	{ 'command' => 'restore-domain.pl',
-	  'args' => [ [ 'domain', $test_domain ],
-		      [ 'domain', $test_subdomain ],
-		      [ 'all-features' ],
-		      [ 'source', "$ssh_backup_prefix/backups" ] ],
+		      [ 'dest', "$ftp_wrong_prefix/$test_domain.tar.gz" ] ],
+	  'fail' => 1,
 	},
 
 	# Delete the backups dir
@@ -4694,6 +4748,8 @@ $remotebackup_tests = [
 
 	# Delete the backups dir
 	{ 'command' => "rm -rf /home/$test_target_domain_user/backups" },
+
+	#### One-by-one backup tests
 
 	# Backup via SSH one-by-one
 	{ 'command' => 'backup-domain.pl',
