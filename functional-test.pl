@@ -4509,20 +4509,24 @@ $ssh_backup_prefix = "ssh://$test_target_domain_user:smeg\@localhost".
 $ssh_wrong_prefix = "ssh://$test_target_domain_user:xxx\@localhost".
 		    $remote_backup_dir;
 
-$ftp_backup_prefix = "ftp://$test_target_domain_user:smeg\@localhost".
-		     $remote_backup_dir;
-$ftp_wrong_prefix = "ftp://$test_target_domain_user:xxx\@localhost".
-		    $remote_backup_dir;
+# Use host:filename for FTP servers that restrict users to their home directory.
+$ftp_url = "ftp://$test_target_domain_user:smeg\@localhost";
+$ftp_wrong_url = "ftp://$test_target_domain_user:xxx\@localhost";
+$ftps_url = "ftps://$test_target_domain_user:smeg\@localhost";
+$ftps_wrong_url = "ftps://$test_target_domain_user:xxx\@localhost";
 
-$ftps_backup_prefix = "ftps://$test_target_domain_user:smeg\@localhost".
-		      $remote_backup_dir;
-$ftps_wrong_prefix = "ftps://$test_target_domain_user:xxx\@localhost".
-		     $remote_backup_dir;
+# The split and purge tests use absolute paths.
+$ftp_backup_prefix = $ftp_url.$remote_backup_dir;
+$ftps_backup_prefix = $ftps_url.$remote_backup_dir;
 
 $sftp_backup_prefix = "sftp://$test_target_domain_user:smeg\@localhost".
 		      $remote_backup_dir;
 $sftp_wrong_prefix = "sftp://$test_target_domain_user:xxx\@localhost".
 		     $remote_backup_dir;
+
+# Each protocol must create both archives and their .info and .dom files.
+$remove_remote_archives = "rm -f $remote_backup_dir/$test_domain.tar.gz* ".
+			  "$remote_backup_dir/$test_subdomain.tar.gz*";
 
 $remotebackup_tests = [
 	# Create a domain for the backup target
@@ -4600,8 +4604,7 @@ $remotebackup_tests = [
 	  'fail' => 1,
 	},
 
-	# Delete the backups file
-	{ 'command' => "rm -rf $remote_backup_dir/$test_domain.tar.gz" },
+	{ 'command' => $remove_remote_archives },
 
 	# Backup via SSH in home format
 	{ 'command' => 'backup-domain.pl',
@@ -4667,8 +4670,7 @@ $remotebackup_tests = [
 	  'fail' => 1,
 	},
 
-	# Delete the backups file
-	{ 'command' => "rm -rf $remote_backup_dir/$test_domain.tar.gz" },
+	{ 'command' => $remove_remote_archives },
 
 	# Backup via SFTP in home format
 	{ 'command' => 'backup-domain.pl',
@@ -4687,7 +4689,7 @@ $remotebackup_tests = [
 		      [ 'source', "$sftp_backup_prefix/backups" ] ],
 	},
 
-	# Delete the backups file
+	# Delete the backups dir
 	{ 'command' => "rm -rf $remote_backup_dir/backups" },
 
 	#### FTP tests ####
@@ -4696,38 +4698,37 @@ $remotebackup_tests = [
 	{ 'command' => 'backup-domain.pl',
 	  'args' => [ [ 'domain', $test_domain ],
 		      [ 'all-features' ],
-		      [ 'dest', "$ftp_backup_prefix/$test_domain.tar.gz" ] ],
+		      [ 'dest', "$ftp_url:$test_domain.tar.gz" ] ],
 	},
 	{ 'command' => 'backup-domain.pl',
 	  'args' => [ [ 'domain', $test_subdomain ],
 		      [ 'all-features' ],
-		      [ 'dest', "$ftp_backup_prefix/$test_subdomain.tar.gz" ] ],
+		      [ 'dest', "$ftp_url:$test_subdomain.tar.gz" ] ],
 	},
 
 	# Restore via FTP
 	{ 'command' => 'restore-domain.pl',
 	  'args' => [ [ 'domain', $test_domain ],
 		      [ 'all-features' ],
-		      [ 'source', "$ftp_backup_prefix/$test_domain.tar.gz" ] ],
+		      [ 'source', "$ftp_url:$test_domain.tar.gz" ] ],
 	},
 
 	# Restore sub-domain via FTP
 	{ 'command' => 'restore-domain.pl',
 	  'args' => [ [ 'domain', $test_subdomain ],
 		      [ 'all-features' ],
-		      [ 'source', "$ftp_backup_prefix/$test_subdomain.tar.gz" ] ],
+		      [ 'source', "$ftp_url:$test_subdomain.tar.gz" ] ],
 	},
 
 	# Fail a backup via FTP
 	{ 'command' => 'backup-domain.pl',
 	  'args' => [ [ 'domain', $test_domain ],
 		      [ 'all-features' ],
-		      [ 'dest', "$ftp_wrong_prefix/$test_domain.tar.gz" ] ],
+		      [ 'dest', "$ftp_wrong_url:$test_domain.tar.gz" ] ],
 	  'fail' => 1,
 	},
 
-	# Delete the backups dir
-	{ 'command' => "rm -rf /home/$test_target_domain_user/backups" },
+	{ 'command' => $remove_remote_archives },
 
 	# Backup via FTP in home format
 	{ 'command' => 'backup-domain.pl',
@@ -4735,7 +4736,7 @@ $remotebackup_tests = [
 		      [ 'domain', $test_subdomain ],
 		      [ 'all-features' ],
 		      [ 'newformat' ],
-		      [ 'dest', "$ftp_backup_prefix/backups" ] ],
+		      [ 'dest', "$ftp_url:backups" ] ],
 	},
 
 	# Restore via FTP in home format
@@ -4743,7 +4744,7 @@ $remotebackup_tests = [
 	  'args' => [ [ 'domain', $test_domain ],
 		      [ 'domain', $test_subdomain ],
 		      [ 'all-features' ],
-		      [ 'source', "$ftp_backup_prefix/backups" ] ],
+		      [ 'source', "$ftp_url:backups" ] ],
 	},
 
 	# Delete the backups dir
@@ -4755,12 +4756,12 @@ $remotebackup_tests = [
 	{ 'command' => 'backup-domain.pl',
 	  'args' => [ [ 'domain', $test_domain ],
 		      [ 'all-features' ],
-		      [ 'dest', "$ftps_backup_prefix/$test_domain.tar.gz" ] ],
+		      [ 'dest', "$ftps_url:$test_domain.tar.gz" ] ],
 	},
 	{ 'command' => 'backup-domain.pl',
 	  'args' => [ [ 'domain', $test_subdomain ],
 		      [ 'all-features' ],
-		      [ 'dest', "$ftps_backup_prefix/$test_subdomain.tar.gz" ] ],
+		      [ 'dest', "$ftps_url:$test_subdomain.tar.gz" ] ],
 	},
 
 	# Make sure all files were transferred
@@ -4775,26 +4776,25 @@ $remotebackup_tests = [
 	{ 'command' => 'restore-domain.pl',
 	  'args' => [ [ 'domain', $test_domain ],
 		      [ 'all-features' ],
-		      [ 'source', "$ftps_backup_prefix/$test_domain.tar.gz" ] ],
+		      [ 'source', "$ftps_url:$test_domain.tar.gz" ] ],
 	},
 
 	# Restore sub-domain via FTPS
 	{ 'command' => 'restore-domain.pl',
 	  'args' => [ [ 'domain', $test_subdomain ],
 		      [ 'all-features' ],
-		      [ 'source', "$ftps_backup_prefix/$test_subdomain.tar.gz" ] ],
+		      [ 'source', "$ftps_url:$test_subdomain.tar.gz" ] ],
 	},
 
 	# Fail a backup via FTPS
 	{ 'command' => 'backup-domain.pl',
 	  'args' => [ [ 'domain', $test_domain ],
 		      [ 'all-features' ],
-		      [ 'dest', "$ftps_wrong_prefix/$test_domain.tar.gz" ] ],
+		      [ 'dest', "$ftps_wrong_url:$test_domain.tar.gz" ] ],
 	  'fail' => 1,
 	},
 
-	# Delete the backups file
-	{ 'command' => "rm -rf $remote_backup_dir/$test_domain.tar.gz" },
+	{ 'command' => $remove_remote_archives },
 
 	# Backup via FTPS in home format
 	{ 'command' => 'backup-domain.pl',
@@ -4802,7 +4802,7 @@ $remotebackup_tests = [
 		      [ 'domain', $test_subdomain ],
 		      [ 'all-features' ],
 		      [ 'newformat' ],
-		      [ 'dest', "$ftps_backup_prefix/backups" ] ],
+		      [ 'dest', "$ftps_url:backups" ] ],
 	},
 
 	# Restore via FTPS in home format
@@ -4810,10 +4810,10 @@ $remotebackup_tests = [
 	  'args' => [ [ 'domain', $test_domain ],
 		      [ 'domain', $test_subdomain ],
 		      [ 'all-features' ],
-		      [ 'source', "$ftps_backup_prefix/backups" ] ],
+		      [ 'source', "$ftps_url:backups" ] ],
 	},
 
-	# Delete the backups file
+	# Delete the backups dir
 	{ 'command' => "rm -rf $remote_backup_dir/backups" },
 
 	#### One-by-one backup tests
@@ -4865,14 +4865,14 @@ $remotebackup_tests = [
 		      [ 'all-features' ],
 		      [ 'onebyone' ],
 		      [ 'newformat' ],
-		      [ 'dest', "$ftps_backup_prefix/backups" ] ],
+		      [ 'dest', "$ftps_url:backups" ] ],
 	},
 
 	# Restore via FTPS, all domains
 	{ 'command' => 'restore-domain.pl',
 	  'args' => [ [ 'all-domains' ],
 		      [ 'all-features' ],
-		      [ 'source', "$ftps_backup_prefix/backups" ] ],
+		      [ 'source', "$ftps_url:backups" ] ],
 	},
 
 	# Delete the backups dir
@@ -4885,14 +4885,14 @@ $remotebackup_tests = [
 		      [ 'all-features' ],
 		      [ 'onebyone' ],
 		      [ 'newformat' ],
-		      [ 'dest', "$ftp_backup_prefix/backups" ] ],
+		      [ 'dest', "$ftp_url:backups" ] ],
 	},
 
 	# Restore via FTP, all domains
 	{ 'command' => 'restore-domain.pl',
 	  'args' => [ [ 'all-domains' ],
 		      [ 'all-features' ],
-		      [ 'source', "$ftp_backup_prefix/backups" ] ],
+		      [ 'source', "$ftp_url:backups" ] ],
 	},
 
 	# Delete the backups dir
