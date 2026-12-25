@@ -860,11 +860,11 @@ elsif (!$need_restart && $rv) {
 return $rv;
 }
 
-# validate_web(&domain)
+# validate_web(&domain, [acme])
 # Return an error for a missing or misconfigured website or script handler.
 sub validate_web
 {
-my ($d) = @_;
+my ($d, $acme) = @_;
 if ($d->{'alias_mode'}) {
 	# Find alias target, unless disabled
 	if ($d->{'disabled'}) {
@@ -1026,6 +1026,10 @@ else {
 							 $ipclashv, $sn);
 			}
 		}
+
+	# With DNS hosted elsewhere, an IPv6 record may point to a proxy that
+	# forwards the ACME challenge to this IPv4-only website.
+	return undef if ($acme && !$d->{'dns'} && !$d->{'ip6'});
 
 	# If an IPv6 DNS record exists, make sure the Apache config supports it
 	my $ip6addr;

@@ -22771,31 +22771,29 @@ return $err ? 0 : 1;
 }
 
 # check_external_dns(hostname, [expected-ip|expected-cname])
-# Checks if some DNS record can be looked up externally by consulting the 
-# 8.8.8.8 nameserver. Returns 1 if yes, 0 if not, or -1 if the command needed
-# is not installed.
+# Returns 1 for a matching external DNS record, 0 for no match, or -1 if
+# the lookup could not be completed.
 sub check_external_dns
 {
 my ($host, $wantrec) = @_;
 my $dns4 = quotemeta($config{'dns_default_ip4'} || "");
 my $dns6 = quotemeta($config{'dns_default_ip6'} || "");
 if (&has_command("dig")) {
-	my $out = &backquote_command(
-		"dig ".quotemeta($host)." \@$dns4 2>/dev/null");
-	return -1 if ($?);
-	return 0 if ($out !~ /ANSWER\s+SECTION/i);
-	# IPv4 and CNAME
-	if ($out =~ /\Q$host\E\.?.*\s+(\d+\.\d+\.\d+\.\d+)/ ||
-	    $out =~ /\Q$host\E\.?.*CNAME\s+(\S+)/) {
-		# Found an IP
-		return !$wantrec || $wantrec eq $1;
-		}
-	# IPv6 only
-	$out = &backquote_command(
-		"dig -6 AAAA ".quotemeta($host)." \@$dns6 2>/dev/null");
-	if ($out =~ /\Q$host\E\.?.*\s+AAAA\s+(\S+)/) {
-		# Found an IP
-		return !$wantrec || $wantrec eq $1;
+	# A name without an A record may still have an AAAA record.
+	my $name = quotemeta($host);
+	foreach my $type ("A", "AAAA") {
+		my $server = $type eq "A" ? "\@$dns4" : "-6 \@$dns6";
+		my $out = &backquote_command("dig $server $name $type 2>/dev/null");
+		# The IPv4 resolver can also answer AAAA queries when IPv6 is unreachable.
+		if ($? && $type eq "AAAA") {
+			$out = &backquote_command("dig \@$dns4 $name AAAA 2>/dev/null");
+			}
+		return -1 if ($?);
+		return 0 if ($out =~ /status:\s*NXDOMAIN\b/i);
+		return -1 if ($out !~ /status:\s*NOERROR\b/i);
+		if ($out =~ /^\Q$host\E\.?\s+\d+\s+IN\s+(?:A|AAAA|CNAME)\s+(\S+)/mi) {
+			return !$wantrec || $wantrec eq $1;
+			}
 		}
 	return 0;
 	}
