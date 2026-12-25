@@ -7755,13 +7755,17 @@ while(1) {
 	if ($rv == 0) {
 		# Request for a password
 		if (!defined($pass) || $pass eq "") {
+			# Password was requested, but we don't have one to send
 			$nopass = 1;
 			last;
 			}
-		if (!$sentpass) {
-			syswrite($fh, "$pass\n");
-			$sentpass = 1;
+		$sentpass++;
+		if ($sendpass > 1) {
+			# Password was requested twice, probably because it
+			# was incorrect
+			last;
 			}
+		syswrite($fh, "$pass\n");
 		}
 	elsif ($rv == 1) {
 		# Key verification request
@@ -7784,6 +7788,9 @@ close($fh);
 my $got = waitpid($fpid, 0);
 if ($nopass) {
 	$$err = "Password required but not supplied";
+	}
+elsif ($sentpass > 1) {
+	$$err = "Passowrd was incorrect";
 	}
 elsif ($? || $out =~ /permission\s+denied/i || $out =~ /connection\s+refused/i) {
 	$$err = $out;
