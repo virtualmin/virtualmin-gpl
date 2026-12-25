@@ -4512,6 +4512,8 @@ $ftps_backup_prefix = "ftps://$test_target_domain_user:smeg\@localhost".
 		      $remote_backup_dir;
 $sftp_backup_prefix = "sftp://$test_target_domain_user:smeg\@localhost".
 		      $remote_backup_dir;
+$sftp_wrong_prefix = "sftp://$test_target_domain_user:xxx\@localhost".
+		     $remote_backup_dir;
 
 $remotebackup_tests = [
 	# Create a domain for the backup target
@@ -4614,6 +4616,14 @@ $remotebackup_tests = [
 	  'args' => [ [ 'domain', $test_subdomain ],
 		      [ 'all-features' ],
 		      [ 'source', "$sftp_backup_prefix/$test_subdomain.tar.gz" ] ],
+	},
+
+	# Fail a backup via SFTP
+	{ 'command' => 'backup-domain.pl',
+	  'args' => [ [ 'domain', $test_domain ],
+		      [ 'all-features' ],
+		      [ 'dest', "$sftp_wrong_prefix/$test_domain.tar.gz" ] ],
+	  'fail' => 1,
 	},
 
 	# Delete the backups file
