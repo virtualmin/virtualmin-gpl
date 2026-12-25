@@ -4749,6 +4749,73 @@ $remotebackup_tests = [
 	# Delete the backups dir
 	{ 'command' => "rm -rf /home/$test_target_domain_user/backups" },
 
+	#### FTPS tests ####
+
+	# Backup via FTPS
+	{ 'command' => 'backup-domain.pl',
+	  'args' => [ [ 'domain', $test_domain ],
+		      [ 'all-features' ],
+		      [ 'dest', "$ftps_backup_prefix/$test_domain.tar.gz" ] ],
+	},
+	{ 'command' => 'backup-domain.pl',
+	  'args' => [ [ 'domain', $test_subdomain ],
+		      [ 'all-features' ],
+		      [ 'dest', "$ftps_backup_prefix/$test_subdomain.tar.gz" ] ],
+	},
+
+	# Make sure all files were transferred
+	{ 'command' => 'ls '.$remote_backup_dir.'/'.$test_domain.'.tar.gz' },
+	{ 'command' => 'ls '.$remote_backup_dir.'/'.$test_domain.'.tar.gz.info' },
+	{ 'command' => 'ls '.$remote_backup_dir.'/'.$test_domain.'.tar.gz.dom' },
+	{ 'command' => 'ls '.$remote_backup_dir.'/'.$test_subdomain.'.tar.gz' },
+	{ 'command' => 'ls '.$remote_backup_dir.'/'.$test_subdomain.'.tar.gz.info' },
+	{ 'command' => 'ls '.$remote_backup_dir.'/'.$test_subdomain.'.tar.gz.dom' },
+
+	# Restore via FTPS
+	{ 'command' => 'restore-domain.pl',
+	  'args' => [ [ 'domain', $test_domain ],
+		      [ 'all-features' ],
+		      [ 'source', "$ftps_backup_prefix/$test_domain.tar.gz" ] ],
+	},
+
+	# Restore sub-domain via FTPS
+	{ 'command' => 'restore-domain.pl',
+	  'args' => [ [ 'domain', $test_subdomain ],
+		      [ 'all-features' ],
+		      [ 'source', "$ftps_backup_prefix/$test_subdomain.tar.gz" ] ],
+	},
+
+	# Fail a backup via FTPS
+	{ 'command' => 'backup-domain.pl',
+	  'args' => [ [ 'domain', $test_domain ],
+		      [ 'all-features' ],
+		      [ 'dest', "$ftps_wrong_prefix/$test_domain.tar.gz" ] ],
+	  'fail' => 1,
+	},
+
+	# Delete the backups file
+	{ 'command' => "rm -rf $remote_backup_dir/$test_domain.tar.gz" },
+
+	# Backup via FTPS in home format
+	{ 'command' => 'backup-domain.pl',
+	  'args' => [ [ 'domain', $test_domain ],
+		      [ 'domain', $test_subdomain ],
+		      [ 'all-features' ],
+		      [ 'newformat' ],
+		      [ 'dest', "$ftps_backup_prefix/backups" ] ],
+	},
+
+	# Restore via FTPS in home format
+	{ 'command' => 'restore-domain.pl',
+	  'args' => [ [ 'domain', $test_domain ],
+		      [ 'domain', $test_subdomain ],
+		      [ 'all-features' ],
+		      [ 'source', "$ftps_backup_prefix/backups" ] ],
+	},
+
+	# Delete the backups file
+	{ 'command' => "rm -rf $remote_backup_dir/$test_domain.tar.gz" },
+
 	#### One-by-one backup tests
 
 	# Backup via SSH one-by-one
