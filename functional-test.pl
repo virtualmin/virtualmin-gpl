@@ -4688,7 +4688,7 @@ $remotebackup_tests = [
 	},
 
 	# Delete the backups file
-	{ 'command' => "rm -rf $remote_backup_dir/$test_domain.tar.gz" },
+	{ 'command' => "rm -rf $remote_backup_dir/backups" },
 
 	#### FTP tests ####
 
@@ -4814,7 +4814,7 @@ $remotebackup_tests = [
 	},
 
 	# Delete the backups file
-	{ 'command' => "rm -rf $remote_backup_dir/$test_domain.tar.gz" },
+	{ 'command' => "rm -rf $remote_backup_dir/backups" },
 
 	#### One-by-one backup tests
 
@@ -4854,6 +4854,49 @@ $remotebackup_tests = [
 		      [ 'all-features' ],
 		      [ 'source', "$sftp_backup_prefix/backups" ] ],
 	},
+
+	# Delete the backups dir
+	{ 'command' => "rm -rf /home/$test_target_domain_user/backups" },
+
+	# Backup via FTPS one-by-one
+	{ 'command' => 'backup-domain.pl',
+	  'args' => [ [ 'domain', $test_domain ],
+		      [ 'domain', $test_subdomain ],
+		      [ 'all-features' ],
+		      [ 'onebyone' ],
+		      [ 'newformat' ],
+		      [ 'dest', "$ftps_backup_prefix/backups" ] ],
+	},
+
+	# Restore via FTPS, all domains
+	{ 'command' => 'restore-domain.pl',
+	  'args' => [ [ 'all-domains' ],
+		      [ 'all-features' ],
+		      [ 'source', "$ftps_backup_prefix/backups" ] ],
+	},
+
+	# Delete the backups dir
+	{ 'command' => "rm -rf /home/$test_target_domain_user/backups" },
+
+	# Backup via FTP one-by-one
+	{ 'command' => 'backup-domain.pl',
+	  'args' => [ [ 'domain', $test_domain ],
+		      [ 'domain', $test_subdomain ],
+		      [ 'all-features' ],
+		      [ 'onebyone' ],
+		      [ 'newformat' ],
+		      [ 'dest', "$ftp_backup_prefix/backups" ] ],
+	},
+
+	# Restore via FTP, all domains
+	{ 'command' => 'restore-domain.pl',
+	  'args' => [ [ 'all-domains' ],
+		      [ 'all-features' ],
+		      [ 'source', "$ftp_backup_prefix/backups" ] ],
+	},
+
+	# Delete the backups dir
+	{ 'command' => "rm -rf /home/$test_target_domain_user/backups" },
 
 	# Cleanup the target domain
 	{ 'command' => 'delete-domain.pl',
