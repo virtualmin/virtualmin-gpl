@@ -7680,7 +7680,7 @@ if ($dest =~ /\s|\(|\)/) {
 	}
 my $cmd = "scp -r ".($port ? "-P $port " : "").
 	     $config{'ssh_args'}." ".
-	     $config{'scp_args'}." ".
+	     $config{'scp_args'}." -- ".
 	     quotemeta($src)." ".quotemeta($dest);
 return &run_ssh_command($cmd, $pass, $err, $asuser);
 }
@@ -7696,7 +7696,7 @@ if (!&has_command("sftp")) {
 	return undef;
 	}
 my $cmd = "sftp".($port ? " -P $port " : "").
-	  " ".quotemeta($dest);
+	  " -- ".quotemeta($dest);
 return &run_ssh_command($cmd, $pass, $err, $asuser, $cmds);
 }
 
@@ -7737,12 +7737,18 @@ if ($pass =~ /^\// && -r $pass) {
 	$cmd = $bin." -i ".quotemeta($pass)." ".$args;
 	$pass = undef;
 	}
+# Passwords and SFTP commands are typed into the terminal one line at a time.
+if (grep { defined && /[\x00-\x1F\x7F]/ } $pass, @{$sftp || [ ]}) {
+	$$err = "Control characters are not allowed in SSH passwords or SFTP commands";
+	return undef;
+	}
 &foreign_require("proc");
 if ($asuser) {
 	$cmd = &command_as_user($asuser, 0, $cmd);
 	}
-my ($fh, $fpid) = &proc::pty_process_exec($cmd);
+my ($fh, $fpid) = &proc::pty_process_exec($cmd, undef, undef, undef, 1);
 my $out;
+my $ttyerr;
 my $nopass = 0;
 my $idx = 0;
 my $sentpass = 0;
@@ -7753,6 +7759,14 @@ while(1) {
 				$sftp ? ( "sftp>" ): ( ));
 	$out .= $wait_for_input;
 	if ($rv == 0) {
+		# Ignore "password:" in ordinary output. SSH disables echo
+		# but keeps line input when prompting for a password.
+		my $tio = POSIX::Termios->new();
+		if (!$tio->getattr(fileno($fh))) {
+			$ttyerr = "Failed to read SSH terminal settings : $!";
+			last;
+			}
+		next if (($tio->getlflag() & (ECHO | ICANON)) != ICANON);
 		# Request for a password
 		if (!defined($pass) || $pass eq "") {
 			# Password was requested, but we don't have one to send
@@ -7790,7 +7804,10 @@ if ($nopass) {
 	$$err = "Password required but not supplied";
 	}
 elsif ($sentpass > 1) {
-	$$err = "Passowrd was incorrect";
+	$$err = "Password was incorrect";
+	}
+elsif ($ttyerr) {
+	$$err = $ttyerr;
 	}
 elsif ($? || $out =~ /permission\s+denied/i || $out =~ /connection\s+refused/i) {
 	$$err = $out;

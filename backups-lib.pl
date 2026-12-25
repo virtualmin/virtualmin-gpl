@@ -421,7 +421,7 @@ foreach my $desturl (@$desturls) {
 
 		# Clean up dummy file if possible
 		my $sshcmd = "ssh".($port ? " -p $port" : "")." ".
-				$config{'ssh_args'}." ".
+				$config{'ssh_args'}." -- ".
 				($user ? quotemeta($user)."\@" : "").
 				quotemeta($qserver || $server);
 		my $rmcmd = $sshcmd." rm -f ".quotemeta($testfile);
@@ -6357,7 +6357,7 @@ elsif ($mode == 2) {
 	# Use ls -l via SSH to list the directory
 	my $qhost = &check_ip6address($host) ? "[$host]" : $host;
 	my $sshcmd = "ssh".($port ? " -p $port" : "")." ".
-			$config{'ssh_args'}." ".
+			$config{'ssh_args'}." -- ".
 			($user ? quotemeta($user)."\@" : "").
 			quotemeta($qhost);
 	my $err;
@@ -7720,7 +7720,7 @@ foreach my $sfx ("", ".info", ".dom") {
 		# SSH server
 		my $qhost = &check_ip6address($host) ? "[$host]" : $host;
 		my $sshcmd = "ssh".($port ? " -p $port" : "")." ".
-			     $config{'ssh_args'}." ".
+			     $config{'ssh_args'}." -- ".
 			     ($user ? quotemeta($user)."\@" : "").
 			     quotemeta($qhost);
 		my $rmcmd = $sshcmd." rm -rf ".quotemeta($spath);
