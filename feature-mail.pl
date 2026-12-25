@@ -2547,8 +2547,6 @@ else {
 sub recursive_disk_usage_mtime
 {
 my ($dir, $gid, $levels, $inodes, $exclude) = @_;
-$exclude = [ map { &translate_filename($_) } @$exclude ] if ($exclude);
-my $dir = &translate_filename($dir);
 return (0, undef, 0, 0) if $exclude && grep { index($dir, $_) == 0 } @$exclude;
 my $bs = &quota_bsize("home", 1);
 $inodes ||= { };
